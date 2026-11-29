@@ -100,12 +100,6 @@ void statfs_linux_to_bsd64(const struct linux_statfs64* lstat, struct bsd_statfs
 	stat->f_flags = statfs_flags_linux_to_bsd(lstat->f_flags, lstat->f_type);
 }
 
-// x86Sim: see common.h
-void stat_set_flags64(darling_stat64_t* stat, unsigned int flags)
-{
-	stat->st_flags = flags;
-}
-
 // A count that doesn't fit the legacy structure's 32-bit long fields.
 //
 // QUIRK: macOS reports f_files of 0x7fffffffffffffff (APFS) as -1 (all bits set) in the 32-bit statfs without
