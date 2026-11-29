@@ -10,6 +10,7 @@
 #include <darling/emulation/conversion/fcntl/open.h>
 #include <darling/emulation/conversion/common_at.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/misc/bsdflags.h> // x86Sim
+#include <darling/emulation/xnu_syscall/bsd/helper/misc/purgeable.h> // x86Sim
 #include <darling/emulation/conversion/stat/common.h>
 #include <darling/emulation/linux_premigration/vchroot_expand.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/misc/fdpath.h>
@@ -844,7 +845,25 @@ struct xnu_attrlist* alist, void *attributeBuffer, __SIZE_TYPE__ bufferSize, uns
 	if (cmnext & ATTR_CMNEXT_CLONEID)
 		getattr_put_u64(&p, fileid); // x86Sim: an uncloned APFS file's clone ID is its own ID
 	if (cmnext & ATTR_CMNEXT_EXT_FLAGS)
-		getattr_put_u64(&p, 0);
+	{
+		// x86Sim: the flags FileProvider's VFS items take from APFS (helper/misc/purgeable.h): a file a File Provider
+		// marked purgeable (EF_IS_PURGEABLE: fileproviderd then reads its eviction urgency; without it every
+		// materialized file was nonEvictable), a sync root directory (EF_IS_SYNC_ROOT: the domain root,
+		// host/fpsim2host's sim_setSyncRoot mark, misc/fsctl.c)
+		uint64_t ef = 0;
+		if (objfd >= 0 && !S_ISLNK(st.st_mode))
+		{
+			char epath[32];
+			struct x86sim_purgeable pr;
+			int32_t sr;
+			darling_bsdflags_fd_path(objfd, epath);
+			if (!isdir && x86sim_purgeable_get(epath, &pr))
+				ef |= 0x8 /* EF_IS_PURGEABLE */;
+			if (isdir && LINUX_SYSCALL(__NR_getxattr, epath, "user.com.apple.x86sim.syncroot", &sr, sizeof(sr)) > 0)
+				ef |= 0x4 /* EF_IS_SYNC_ROOT */;
+		}
+		getattr_put_u64(&p, ef);
+	}
 	if (cmnext & ATTR_CMNEXT_RECURSIVE_GENCOUNT)
 		getattr_put_u64(&p, 0);
 	if (cmnext & ATTR_CMNEXT_ATTRIBUTION_TAG)

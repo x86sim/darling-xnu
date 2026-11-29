@@ -10,6 +10,8 @@
 #include <darling/emulation/xnu_syscall/bsd/impl/unistd/access.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/stat/fstat.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/misc/bsdflags.h>
+#include <darling/emulation/xnu_syscall/bsd/helper/misc/purgeable.h>
+#include <darling/emulation/conversion/stat/common.h>
 #include <darling/emulation/linux_premigration/vchroot_expand.h>
 #include <darling/emulation/common/bsdthread/per_thread_wd.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/fcntl/open.h>
@@ -43,6 +45,22 @@
  *   purges here: the flags are kept in the xattr host/fpsim2host's sim_markPurgeable writes. Unanswered (ENOTTY),
  *   fileproviderd took every file it had just materialized for one changed locally: it sent the extension a
  *   modifyItem of its contents, fetched it again and left it with a 1970 modification date (Files: 12/31/69).
+ *   A sync root the host's mark gave (helper/misc/purgeable.h) is kept.
+ * - _IOR('J', 71, uint64_t) (0x40084a47): the file's purgeable flags (0: not purgeable), and _IOR('J', 109, 48 bytes)
+ *   (0x40304a6d): its purgeable info (helper/misc/purgeable.h), as APFS answers them (measured on the Mac);
+ *   fileproviderd reads them for the eviction urgency of the files it materialized (fpfs_get_purgeable_info,
+ *   fpfs_eviction_urgency_with_validation).
+ * - _IOR('J', 123, 16 bytes) (0x40104a7b): APFS's "pristine" state of a file: ENOTSUP, as APFS answers for every
+ *   file the Mac's simulator gave it (fpfs_t_fget_is_pristine).
+ * - _IOWR('J', 95, 32 bytes) (0xc0204a5f): APFSIOC_PURGE_SINGLE_FILE, how fileproviderd evicts a file (fpfs_evict):
+ *   it first writes a dataless "com.apple.decmpfs" header ({ 'cmpf', type 0x8000000x, u64 logical size, ... }), then
+ *   asks APFS to purge the file's data, which leaves it dataless. Here: the data is dropped (a sparse file of the
+ *   logical size; the modification and access times stay, as APFS leaves them), the file marked SF_DATALESS (as
+ *   host/fpsim2host's sim_makeDatalessFileAt does: Darling's open() faults such a file in from its File Provider,
+ *   helper/misc/dataless.c) and its purgeable mark removed; the header stays, as on APFS (fileproviderd reads the
+ *   eviction reason from it: fpfs_eviction_reason_from_xattr; without it the evicted item never settled and evictItem
+ *   never answered). The answer's u64 at 0x18 is the bytes freed. A file without a dataless header: EINVAL.
+ *   Unanswered (ENOTTY), every eviction failed "Inappropriate ioctl for device" (25).
  * - FSIOC_CAS_BSDFLAGS (_IOWR('A', 20, struct fsioc_cas_bsdflags)): compare-and-swap of the chflags flags, kept in an
  *   extended attribute (helper/misc/bsdflags.h). As XNU: the actual flags are returned, and the new ones set only if
  *   they were the expected ones; it succeeds either way. FileProvider's libfssync sets UF_TRACKED with it.
@@ -53,7 +71,12 @@ struct fsioc_cas_bsdflags { uint32_t expected_flags, new_flags, actual_flags; };
 #define APFSIOC_GET_SYNCROOT        0x40044a48ul
 #define SYNCROOT_XATTR "user.com.apple.x86sim.syncroot"
 #define APFSIOC_MARK_PURGEABLE      0xc0084a44ul
-#define PURGEABLE_XATTR "user.com.apple.x86sim.purgeable"
+#define APFSIOC_GET_PURGEABLE_FLAGS 0x40084a47ul
+#define APFSIOC_GET_PURGEABLE_INFO  0x40304a6dul
+#define APFSIOC_GET_PRISTINE        0x40104a7bul
+#define APFSIOC_PURGE_SINGLE_FILE   0xc0204a5ful
+#define DECMPFS_XATTR "user.com.apple.decmpfs"
+#define DECMPFS_MAGIC 0x636d7066u   // "fpmc" (little-endian "cmpf")
 
 // the Linux path of lpath (resolving /proc/self/fd/N), in buf
 static int syncroot_realpath(const char* lpath, char* buf, int size)
@@ -255,10 +278,75 @@ static long fsctl_common(unsigned long cmd, void* data, const char* lpath)
 			if (!data)
 				return -EFAULT;
 			uint64_t flags = *(uint64_t*) data;
-			long r = flags ? LINUX_SYSCALL(__NR_setxattr, lpath, PURGEABLE_XATTR, &flags, sizeof(flags), 0)
-				: LINUX_SYSCALL(__NR_removexattr, lpath, PURGEABLE_XATTR);
+			struct x86sim_purgeable pr;
+			x86sim_purgeable_get(lpath, &pr);   // (the sync root of an earlier mark stays)
+			pr.mark = flags;
+			long r = flags ? LINUX_SYSCALL(__NR_setxattr, lpath, X86SIM_PURGEABLE_XATTR, &pr, sizeof(pr), 0)
+				: LINUX_SYSCALL(__NR_removexattr, lpath, X86SIM_PURGEABLE_XATTR);
 			if (r < 0 && !(flags == 0 && r == -61 /* Linux ENODATA: was not purgeable */))
 				return errno_linux_to_bsd(r);
+			return 0;
+		}
+		case APFSIOC_GET_PURGEABLE_FLAGS:
+		{
+			if (!data)
+				return -EFAULT;
+			struct x86sim_purgeable pr;
+			x86sim_purgeable_get(lpath, &pr);
+			*(uint64_t*) data = x86sim_purgeable_flags(&pr);
+			return 0;
+		}
+		case APFSIOC_GET_PURGEABLE_INFO:
+		{
+			if (!data)
+				return -EFAULT;
+			struct x86sim_purgeable pr;
+			struct x86sim_purgeable_info* info = data;
+			info->flags = info->reserved = info->atime_ns = info->gencount = info->syncroot = info->size = 0;
+			if (!x86sim_purgeable_get(lpath, &pr))
+				return 0;   // APFS: all zero for a file that is not purgeable
+			struct linux_stat lst;
+			info->flags = x86sim_purgeable_flags(&pr);
+			info->gencount = pr.mark >> 32;
+			info->syncroot = pr.syncroot;
+			if (LINUX_SYSCALL(__NR_newfstatat, -100, lpath, &lst, 0) == 0)
+			{
+				info->atime_ns = (uint64_t) lst.st_atime * 1000000000ull + lst.st_atime_nsec;
+				info->size = (uint64_t) lst.st_blocks * 512;
+			}
+			return 0;
+		}
+		case APFSIOC_GET_PRISTINE:
+			return -ENOTSUP;
+		case APFSIOC_PURGE_SINGLE_FILE:
+		{
+			if (!data)
+				return -EFAULT;
+			struct { uint32_t magic, type; uint64_t size; uint8_t attr[48]; } hdr;
+			struct linux_stat lst;
+			if (LINUX_SYSCALL(__NR_getxattr, lpath, DECMPFS_XATTR, &hdr, sizeof(hdr)) < 16)
+				return -EINVAL;
+			if (hdr.magic != DECMPFS_MAGIC || !(hdr.type & 0x80000000u))
+				return -EINVAL;   // not a dataless header: nothing purges a file's data here
+			if (LINUX_SYSCALL(__NR_newfstatat, -100, lpath, &lst, 0) < 0 || (lst.st_mode & 0170000) != 0100000)
+				return -EINVAL;
+			uint64_t freed = (uint64_t) lst.st_blocks * 512;
+			long r = LINUX_SYSCALL(__NR_truncate, lpath, 0);
+			if (r == 0)
+				r = LINUX_SYSCALL(__NR_truncate, lpath, (long) hdr.size);
+			if (r < 0)
+				return errno_linux_to_bsd(r);
+			struct { long sec, nsec; } ts[2] = { { (long) lst.st_atime, (long) lst.st_atime_nsec },
+				{ (long) lst.st_mtime, (long) lst.st_mtime_nsec } };
+			LINUX_SYSCALL(__NR_utimensat, -100, lpath, ts, 0);
+			int lk = x86sim_bsdflags_lock();
+			uint32_t flags = darling_bsdflags_get(lpath, 0);
+			r = darling_bsdflags_set(lpath, flags | 0x40000000u /* SF_DATALESS */);
+			x86sim_bsdflags_unlock(lk);
+			if (r < 0)
+				return errno_linux_to_bsd(r);
+			LINUX_SYSCALL(__NR_removexattr, lpath, X86SIM_PURGEABLE_XATTR);
+			((uint64_t*) data)[3] = freed;
 			return 0;
 		}
 		case APFSIOC_GET_SYNCROOT:

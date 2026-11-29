@@ -160,6 +160,11 @@ static inline long xattr_list_to_darwin(int call_nr, long target, char* namebuf,
 		static const char hidden[] = "darling.bsdflags";
 		if (len == sizeof(hidden) - 1 && __builtin_memcmp(name, hidden, len) == 0)
 			continue;
+		// x86Sim: nor is a file's decmpfs header (a dataless File Provider file keeps one, misc/fsctl.c
+		// APFSIOC_PURGE_SINGLE_FILE): XNU lists it only with XATTR_SHOWCOMPRESSION, so copies never carry it
+		static const char decmpfs[] = "com.apple.decmpfs";
+		if (len == sizeof(decmpfs) - 1 && __builtin_memcmp(name, decmpfs, len) == 0)
+			continue;
 
 		if (namebuf != NULL && total + len + 1 <= size)
 		{
