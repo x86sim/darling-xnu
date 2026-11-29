@@ -231,10 +231,10 @@ static long fsctl_common(unsigned long cmd, void* data, const char* lpath)
 			if (!cas)
 				return -EFAULT;
 			int lk = x86sim_bsdflags_lock();
-			uint32_t cur = x86sim_bsdflags_get(lpath, 0);
+			uint32_t cur = darling_bsdflags_get(lpath, 0);
 			if (cur == cas->expected_flags && cur != cas->new_flags)
 			{
-				long r = x86sim_bsdflags_set(lpath, cas->new_flags);
+				long r = darling_bsdflags_set(lpath, cas->new_flags);
 				if (r < 0)
 				{
 					x86sim_bsdflags_unlock(lk);
@@ -312,5 +312,5 @@ long sys_ffsctl(int fd, unsigned long cmd, void* data, unsigned int options)
 	if (rv < 0)
 		return rv;
 	char buf[32];
-	return fsctl_common(cmd, data, x86sim_fd_path(fd, buf));
+	return fsctl_common(cmd, data, darling_bsdflags_fd_path(fd, buf));
 }

@@ -25,7 +25,6 @@ long sockextra_get_idle(int fd, void* optval, int* optlen);
 #define BSD_SO_TRAFFIC_CLASS 0x1086
 #define BSD_SO_RECV_TRAFFIC_CLASS 0x1087
 #define BSD_SO_NET_SERVICE_TYPE 0x1116
-long sockextra_set_tc(int fd, int optname, const void* optval, int optlen);
 // x86Sim: SO_RECV_ANYIF (sys/socket_private.h, int): XNU's "receive on any interface, even a restricted one"; there are
 // no restricted interfaces here: kept and read back. Its EINVAL failed every NSNetService listening socket
 // (tcp_listener_socket_create): MCNearbyServiceAdvertiser reported NSNetServicesErrorDomain 22 and advertised nothing.
@@ -37,14 +36,7 @@ long sockextra_set_tc(int fd, int optname, const void* optval, int optlen);
 // IP_RECVDSTADDR (netinet/in.h 7, int): each datagram's destination address as an IP_RECVDSTADDR control message (a
 // struct in_addr), from IP_PKTINFO's ipi_addr the same way (Network.framework's multicast inbox asks for it too)
 #define BSD_IP_RECVDSTADDR_OPT 7
-long sockextra_set_flag(int fd, int level, int optname, const void* optval, int optlen);
-long sockextra_get_flag(int fd, int level, int optname, void* optval, int* optlen);
 // IP_PKTINFO as the program asked for it (so IP_RECVIF's own use of it stays invisible)
-void sockextra_note_pktinfo(int fd, int on);
-int sockextra_recvif(int fd);          // IP_RECVIF on
-int sockextra_recvdst(int fd);         // IP_RECVDSTADDR on
-int sockextra_pktinfo_user(int fd);    // IP_PKTINFO asked for by the program
-long sockextra_get_tc(int fd, int optname, void* optval, int* optlen);
 // forget a closed descriptor's state
 void sockextra_closed(int fd);
 // SIOCGIFFUNCTIONALTYPE (XNU's ifnet_functional_type()): ifr is a struct ifreq; returns 0 or a negative BSD errno

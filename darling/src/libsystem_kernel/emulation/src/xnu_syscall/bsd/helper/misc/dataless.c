@@ -206,7 +206,7 @@ long x86sim_dataless_fault_fd(int lfd, int oflags)
 		return 0;
 	if (!x86sim_dataless_policy_materializes())
 		return 0;
-	if (!(x86sim_bsdflags_get_fd(lfd) & X86SIM_SF_DATALESS))
+	if (!(darling_bsdflags_get_fd(lfd) & X86SIM_SF_DATALESS))
 		return 0;
 	if (is_dataless_manipulator())
 		return 0;
@@ -248,7 +248,7 @@ long x86sim_dataless_fault_parent(int ldfd, const char* lpath)
 			n--;
 		parent[n] = 0;
 	}
-	if (!(x86sim_bsdflags_get_at(ldfd, parent, 0) & X86SIM_SF_DATALESS))
+	if (!(darling_bsdflags_get_at(ldfd, parent, 0) & X86SIM_SF_DATALESS))
 		return 0;
 	if (is_dataless_manipulator())
 		return 0;

@@ -356,7 +356,7 @@ void fsgetpath_docid_prepare(int ldfd, const char* lpath, struct fsgp_docid* d)
 		return;
 	const char* lp = fsgp_lpath(ldfd, lpath, buf, sizeof(buf));
 	d->dev = (unsigned int) lst.st_dev;
-	d->docid = x86sim_docid_get(lp, lst.st_ino, x86sim_bsdflags_get(lp, 1), 1);
+	d->docid = x86sim_docid_get(lp, lst.st_ino, darling_bsdflags_get(lp, 1), 1);
 }
 
 void fsgetpath_docid_done(int ldfd, const char* lpath, const struct fsgp_docid* d)
@@ -369,13 +369,13 @@ void fsgetpath_docid_done(int ldfd, const char* lpath, const struct fsgp_docid* 
 		return;   // the item that came here takes no id from this path
 	const char* lp = fsgp_lpath(ldfd, lpath, buf, sizeof(buf));
 	int lk = x86sim_bsdflags_lock();
-	uint32_t flags = x86sim_bsdflags_get(lp, 1);
+	uint32_t flags = darling_bsdflags_get(lp, 1);
 	if ((uint32_t) lst.st_ino == d->docid)
 		LINUX_SYSCALL(__NR_lremovexattr, lp, X86SIM_DOCID_XATTR);
 	else
 		LINUX_SYSCALL(__NR_lsetxattr, lp, X86SIM_DOCID_XATTR, &d->docid, sizeof(d->docid), 0);
 	if (!(flags & 0x40))
-		x86sim_bsdflags_set(lp, flags | 0x40);
+		darling_bsdflags_set(lp, flags | 0x40);
 	x86sim_bsdflags_unlock(lk);
 	if (fsgp_guest_path(ldfd, lpath, gpath, sizeof(gpath)) == 0)
 		fsgetpath_remember(d->dev, d->docid, gpath);
@@ -394,10 +394,10 @@ void fsgetpath_docid_drop(int ldfd, const char* lpath, const struct fsgp_docid* 
 		return;   // it took the other path's id (fsgetpath_docid_done)
 	// untracked there: neither the id it carried nor its inode's
 	int lk = x86sim_bsdflags_lock();
-	uint32_t flags = x86sim_bsdflags_get(lp, 1);
+	uint32_t flags = darling_bsdflags_get(lp, 1);
 	LINUX_SYSCALL(__NR_lremovexattr, lp, X86SIM_DOCID_XATTR);
 	if (flags & 0x40)
-		x86sim_bsdflags_set(lp, flags & ~0x40u);
+		darling_bsdflags_set(lp, flags & ~0x40u);
 	x86sim_bsdflags_unlock(lk);
 }
 

@@ -19,7 +19,7 @@
 #include <darling/emulation/xnu_syscall/bsd/helper/network/socktables.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/misc/nofile_limit.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/bpf/bpf_device.h>
-#include <darling/emulation/xnu_syscall/bsd/impl/aio/aio.h> // x86Sim
+#include <darling/emulation/xnu_syscall/bsd/impl/aio/aio.h>
 #include <darling/emulation/common/tsd.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/bsdthread/bsdthread_register.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/bsdthread/workq_kernreturn.h>
@@ -72,6 +72,9 @@ long sys_fork(void)
 	int wdfd = get_perthread_wd();
 	kqueue_child_reset_resolve();
 	unsigned long long psynch_sigmask;
+	// The child may check in after this process has died, when the kernel already reports the container's
+	// reaper as its parent, so it names the process that forked it itself.
+	int forker_pid = (int)LINUX_SYSCALL0(__NR_getpid);
 
 	psynch_inproc_prefork(&psynch_sigmask);
 
@@ -115,6 +118,9 @@ long sys_fork(void)
 		vchroot_icase_postfork_child();
 #endif
 
+		/* The child inherits no asynchronous I/O requests. */
+		aio_postfork_child();
+
 		// create a new dserver RPC socket
 		__dserver_per_thread_socket_refresh();
 		int newReadFd = __dserver_process_lifetime_pipe_refresh();
@@ -132,7 +138,7 @@ long sys_fork(void)
 		}
 
 		int dummy_stack_variable;
-		if (dserver_rpc_checkin(true, &dummy_stack_variable, newReadFd) < 0) {
+		if (dserver_rpc_checkin(true, forker_pid, &dummy_stack_variable, newReadFd) < 0) {
 			// we can't do ANYTHING if darlingserver fails to acknowledge us
 			__simple_printf("Failed to checkin with darlingserver after fork\n");
 			__simple_abort();

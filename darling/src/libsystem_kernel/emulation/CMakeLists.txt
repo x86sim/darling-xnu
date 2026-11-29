@@ -150,6 +150,7 @@ set(xnu_syscall_bsd_sources
 	src/xnu_syscall/bsd/helper/network/nosigpipe.c
 	src/xnu_syscall/bsd/helper/network/tcpinfo.c
 	src/xnu_syscall/bsd/helper/network/sockextra.c
+	src/xnu_syscall/bsd/helper/network/sockopt_extra.c
 
 	src/xnu_syscall/bsd/impl/audit/audit_addr.c
 	src/xnu_syscall/bsd/impl/audit/auditon.c
@@ -243,6 +244,7 @@ set(xnu_syscall_bsd_sources
 	src/xnu_syscall/bsd/impl/process/posix_spawn.c
 	src/xnu_syscall/bsd/impl/process/pid_suspend.c
 	src/xnu_syscall/bsd/impl/process/memorystatus.c
+	src/xnu_syscall/bsd/impl/process/process_policy.c
 	src/xnu_syscall/bsd/impl/process/setpriority.c
 	src/xnu_syscall/bsd/impl/process/task_inspect_for_pid.c
 	src/xnu_syscall/bsd/impl/process/task_read_for_pid.c

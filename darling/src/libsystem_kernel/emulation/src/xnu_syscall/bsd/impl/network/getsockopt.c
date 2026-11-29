@@ -9,6 +9,7 @@
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/network/duct.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/network/nosigpipe.h>
+#include <darling/emulation/xnu_syscall/bsd/helper/network/sockopt_extra.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/time/gettimeofday.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/network/route.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/network/sostate.h>
@@ -104,10 +105,6 @@ long sys_getsockopt(int fd, int level, int optname, void* optval, int* optlen)
 	// x86Sim: answered as XNU does (sockextra.h)
 	if (level == BSD_SOL_SOCKET && optname == BSD_SO_CONNECTION_IDLE)
 		return sockextra_get_idle(fd, optval, optlen);
-	if (level == BSD_SOL_SOCKET && (optname == BSD_SO_TRAFFIC_CLASS || optname == BSD_SO_RECV_TRAFFIC_CLASS || optname == BSD_SO_NET_SERVICE_TYPE))
-		return sockextra_get_tc(fd, optname, optval, optlen);
-	if ((level == BSD_SOL_SOCKET && optname == BSD_SO_RECV_ANYIF) || (level == 0 && (optname == BSD_IP_RECVIF || optname == BSD_IP_RECVDSTADDR_OPT)))
-		return sockextra_get_flag(fd, level, optname, optval, optlen);
 	if (level == BSD_SOL_SOCKET && optname == BSD_SO_DEFUNCTOK)
 		return int_option(1, optval, optlen); // XNU: !(so_flags & SOF_NODEFUNCT)
 	if ((level == 0 && optname == BSD_IP_OUT_IF) || (level == 41 && optname == BSD_IPV6_OUT_IF))
@@ -121,6 +118,14 @@ long sys_getsockopt(int fd, int level, int optname, void* optval, int* optlen)
 #endif
 		return ret < 0 ? errno_linux_to_bsd(ret) : 0;
 	}
+
+	// XNU keeps these options itself; Linux has no equivalent with the same numbering or scale.
+	if (level == BSD_SOL_SOCKET && (optname == BSD_SO_TRAFFIC_CLASS ||
+		optname == BSD_SO_RECV_TRAFFIC_CLASS || optname == BSD_SO_NET_SERVICE_TYPE))
+		return sockopt_extra_get_tc(fd, optname, optval, optlen);
+	if ((level == BSD_SOL_SOCKET && optname == BSD_SO_RECV_ANYIF) ||
+		(level == 0 && (optname == BSD_IP_RECVIF || optname == BSD_IP_RECVDSTADDR_OPT)))
+		return sockopt_extra_get_flag(fd, level, optname, optval, optlen);
 
 	linux_level = level;
 	linux_optname = optname;

@@ -351,7 +351,7 @@ struct xnu_attrlist* alist, void *attributeBuffer, __SIZE_TYPE__ bufferSize, uns
 	stat_linux_to_bsd64(&lst, &st);
 	isdir = S_ISDIR(st.st_mode);
 	if (objfd >= 0 && !S_ISLNK(st.st_mode)) // x86Sim: chflags flags (helper/misc/bsdflags.h)
-		st.st_flags = x86sim_bsdflags_get_fd(objfd);
+		st.st_flags = darling_bsdflags_get_fd(objfd);
 	if (isdir)
 		dir = alist->dirattr;
 	else
@@ -622,7 +622,7 @@ struct xnu_attrlist* alist, void *attributeBuffer, __SIZE_TYPE__ bufferSize, uns
 		if (st.st_flags & 0x40 /* UF_TRACKED */)
 		{
 			char dpath[32];
-			docid = objfd >= 0 && !S_ISLNK(st.st_mode) ? x86sim_docid_get(x86sim_fd_path(objfd, dpath), st.st_ino, st.st_flags, 0)
+			docid = objfd >= 0 && !S_ISLNK(st.st_mode) ? x86sim_docid_get(darling_bsdflags_fd_path(objfd, dpath), st.st_ino, st.st_flags, 0)
 				: ((uint32_t) st.st_ino ? (uint32_t) st.st_ino : 1);
 		}
 		// x86Sim: and resolvable by fsgetpath/openbyid_np, as APFS resolves document ids

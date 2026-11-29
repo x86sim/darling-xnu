@@ -1,7 +1,12 @@
 
+#ifdef TEST
+#	define _GNU_SOURCE
+#endif
 #include <darling/emulation/linux_premigration/vchroot_expand.h>
 #include "name_equivalence.h"
 #ifdef TEST
+#	include <strings.h>
+#	include <locale.h>
 #	include <unistd.h>
 #	include <sys/stat.h>
 #	include <sys/syscall.h>
@@ -14,6 +19,8 @@
 #	include <fcntl.h>
 
 #	define LINUX_SYSCALL(...) ({ int __rv = syscall(__VA_ARGS__); if (__rv == -1) __rv = -errno; __rv; })
+#	define LINUX_AT_FDCWD AT_FDCWD
+#	define LC_C_LOCALE vch_c_locale()
 #	define LINUX_ENOENT ENOENT
 #	define LINUX_ELOOP ELOOP
 #	define LINUX_ENAMETOOLONG ENAMETOOLONG
@@ -26,6 +33,13 @@
 #	define __simple_sprintf sprintf
 #	define linux_dirent64 dirent
 typedef struct stat stat_t;
+static locale_t vch_c_locale(void)
+{
+	static locale_t loc;
+	if (!loc)
+		loc = newlocale(LC_ALL_MASK, "C", (locale_t)0);
+	return loc;
+}
 #else
 #	include <stdbool.h>
 #   include <stddef.h>
@@ -361,7 +375,9 @@ out:
 }
 #endif
 
-static const int MAX_SYMLINK_DEPTH = 10;
+// Symbolic links followed in one lookup. macOS fails the 32nd (MAXSYMLINKS in <sys/param.h> is 32; a chain of 31 links
+// resolves and one of 32 gives ELOOP, observed on macOS 26.7.3).
+static const int MAX_SYMLINK_DEPTH = 31;
 
 struct context
 {
@@ -377,6 +393,8 @@ struct context
 };
 
 static int vchroot_run(const char* path, struct context* ctxt);
+
+static void vch_prefix_fd_reset(void);
 
 #ifndef TEST
 VISIBLE
@@ -402,6 +420,7 @@ int __darling_vchroot(int dfd)
 	#endif
 	prefix_path[rv] = '\0';
 	prefix_path_len = rv;
+	vch_prefix_fd_reset();
 
 	return 0;
 }
@@ -424,6 +443,7 @@ int __darling_vchroot_expand(const char* path, char* out)
 }
 #endif
 
+#ifndef TEST
 static void init_vchroot_path(void)
 {
 	uint64_t tmp_len;
@@ -435,24 +455,40 @@ static void init_vchroot_path(void)
 
 	prefix_path_len = (int)tmp_len;
 }
+#endif
 
-#ifndef TEST
-// x86Sim: fast path. The walk below lstat()s every component of every path (installd's post-boot scan: ~21,000
-// lstat/s; every dyld load, every open/stat of an app). openat2() resolves the whole path in the kernel with the same
-// meaning: RESOLVE_IN_ROOT on a descriptor of the prefix makes absolute symlinks resolve inside the prefix, as the walk
-// does. Paths into the real root (/Volumes/SystemRoot/...) are resolved with RESOLVE_NO_SYMLINKS (the walk resolves an
-// absolute symlink there inside the prefix, the kernel would not). Everything unusual goes the old way: "..", /proc,
-// a nested /Volumes/SystemRoot, a result inside the prefix's /proc or /Volumes/SystemRoot mounts, any error. A missing
-// last component (create, probes of absent files) resolves its directory this way and runs the walk for the last
-// component only (its case-insensitive lookup, a dangling symlink). Nothing is cached, so nothing goes stale.
-#define VCH_O_PATH 010000000
-#define VCH_O_DIRECTORY 0200000
-#define VCH_O_NOFOLLOW 0400000
-#define VCH_O_CLOEXEC 02000000
+// Fast path. The walk below lstat()s every component of every path, which is a long series of lookups in the prefix's
+// overlay for a deep path. openat2() resolves the whole path in the kernel with the same meaning: RESOLVE_IN_ROOT on a
+// descriptor of the prefix makes absolute symlinks resolve inside the prefix, as the walk does. Paths into the real
+// root (/Volumes/SystemRoot/...) are resolved with RESOLVE_NO_SYMLINKS (the walk resolves an absolute symlink there
+// inside the prefix, the kernel would not). The fast path only answers paths that exist, and leaves everything else to
+// the walk: "..", /proc, a nested /Volumes/SystemRoot, a result inside the prefix's /proc or /Volumes/SystemRoot
+// mounts, and every error, including a missing component (the walk's case-insensitive lookup) and a dangling link.
+// It differs from the walk in one way: the kernel follows up to 40 symbolic links in a row where the walk gives up
+// after 31 (as macOS does). Nothing is cached, so nothing goes stale.
+#ifdef TEST
+#define VCH_O_PATH O_PATH
+#define VCH_O_DIRECTORY O_DIRECTORY
+#define VCH_O_NOFOLLOW O_NOFOLLOW
+#define VCH_O_CLOEXEC O_CLOEXEC
+#else
+#define VCH_O_PATH 010000000 // the same on every architecture Darling runs on
+#define VCH_O_DIRECTORY LINUX_O_DIRECTORY
+#define VCH_O_NOFOLLOW LINUX_O_NOFOLLOW
+#define VCH_O_CLOEXEC LINUX_O_CLOEXEC
+#endif
+// struct linux_stat has the stat64 layout on i386, which only __NR_fstat64 fills
+#if defined(__NR_fstat64)
+#define VCH_NR_FSTAT __NR_fstat64
+#else
+#define VCH_NR_FSTAT __NR_fstat
+#endif
 #define VCH_RESOLVE_NO_MAGICLINKS 0x02
 #define VCH_RESOLVE_NO_SYMLINKS 0x04
 #define VCH_RESOLVE_IN_ROOT 0x10
 #define VCH_FALLBACK (-100000)
+#define VCH_F_DUPFD_CLOEXEC 1030
+#define VCH_HIGH_FD 1000
 struct vch_open_how { unsigned long long flags, mode, resolve; };
 static int vch_fast_off;
 static int vch_prefix_fd = -1;
@@ -462,21 +498,39 @@ static int vch_prefix_fd_get(void)
 {
 	stat_t st;
 	// the process may have closed our descriptor (closefrom) and reused its number: check it still is the prefix
-	if (vch_prefix_fd >= 0 && LINUX_SYSCALL(__NR_fstat, vch_prefix_fd, &st) == 0 &&
+	if (vch_prefix_fd >= 0 && LINUX_SYSCALL(VCH_NR_FSTAT, vch_prefix_fd, &st) == 0 &&
 		st.st_dev == vch_prefix_dev && st.st_ino == vch_prefix_ino)
 		return vch_prefix_fd;
 	int fd = LINUX_SYSCALL(__NR_openat, LINUX_AT_FDCWD, prefix_path, VCH_O_PATH | VCH_O_DIRECTORY | VCH_O_CLOEXEC);
 	if (fd < 0)
 		return -1;
-	if (LINUX_SYSCALL(__NR_fstat, fd, &st) != 0)
+	if (LINUX_SYSCALL(VCH_NR_FSTAT, fd, &st) != 0)
 	{
 		LINUX_SYSCALL(__NR_close, fd);
 		return -1;
 	}
+	// The descriptor stays open for the life of the process. Keep it out of the low numbers, where the guest expects
+	// open() to hand out the lowest free one. A process whose descriptor limit does not reach this high gets no fast
+	// path.
+	int high = LINUX_SYSCALL(__NR_fcntl, fd, VCH_F_DUPFD_CLOEXEC, VCH_HIGH_FD);
+	LINUX_SYSCALL(__NR_close, fd);
+	if (high < 0)
+	{
+		vch_fast_off = 1;
+		return -1;
+	}
 	vch_prefix_dev = st.st_dev;
 	vch_prefix_ino = st.st_ino;
-	vch_prefix_fd = fd;
-	return fd;
+	vch_prefix_fd = high;
+	return high;
+}
+
+// the prefix changed (or is being set): the descriptor of the old one is of no use
+static void vch_prefix_fd_reset(void)
+{
+	if (vch_prefix_fd >= 0)
+		LINUX_SYSCALL(__NR_close, vch_prefix_fd);
+	vch_prefix_fd = -1;
 }
 
 // is `p` (at a component start, after a '/') "Volumes/SystemRoot" followed by '/' or the end
@@ -528,7 +582,11 @@ static int vch_resolve(const char* path, bool in_prefix, bool follow, char* out,
 	}
 	char buf[50];
 	__simple_sprintf(buf, "/proc/self/fd/%d", fd);
+#if defined(__NR_readlink)
 	int rv = LINUX_SYSCALL(__NR_readlink, buf, out, outsize - 1);
+#else
+	int rv = LINUX_SYSCALL(__NR_readlinkat, LINUX_AT_FDCWD, buf, out, outsize - 1);
+#endif
 	LINUX_SYSCALL(__NR_close, fd);
 	if (rv <= 0 || rv >= outsize - 1)
 		return VCH_FALLBACK;
@@ -690,10 +748,11 @@ static bool vchroot_fast(struct context* ctxt, const char* input_path, int* out_
 	*out_rv = vchroot_run(last, ctxt);
 	return true;
 }
-#endif
 
 
-int vchroot_expand(struct vchroot_expand_args* args)
+
+// allow_fast false runs the component walk only; *used_fast (optional) tells whether the fast path produced the result
+static int vchroot_expand_ex(struct vchroot_expand_args* args, bool allow_fast, bool* used_fast)
 {
 	struct context ctxt;
 
@@ -710,10 +769,13 @@ int vchroot_expand(struct vchroot_expand_args* args)
 
 	const char* input_path = args->path;
 
-	// x86Sim: "/.nofollow/<path>" (Darwin 23+) is <path> resolved without following symlinks (O_NOFOLLOW_ANY).
-	// iOS 27's Foundation builds such paths (NSFileManager moves, nsurlsessiond's download hand-off, mobileassetd);
-	// taken literally they landed in <prefix>/.nofollow/..., a tree nothing else sees (Siri/Spotlight assets never
-	// reached mobileassetd's staging). Strip the prefix; the last component isn't followed.
+	// "/.nofollow/<path>" is <path> resolved without following any symlink (the path-prefix form of
+	// O_NOFOLLOW_ANY, Darwin 23+). Observed on macOS 26.7.3: /.nofollow/<dir>/file resolves like <dir>/file,
+	// a symlink anywhere in the path (including the last component, for stat and open) fails with ELOOP, and
+	// lstat of a symlink in the last component works. Taken literally the prefix named a directory that does not
+	// exist, so every such path failed with ENOENT.
+	// The prefix is stripped and the last component is not followed. The ELOOP refusal of symlinks is not
+	// enforced (the path is accepted wherever it resolves), which is more permissive than macOS.
 	if (strncmp(input_path, "/.nofollow/", 11) == 0)
 	{
 		input_path += 10;
@@ -762,9 +824,10 @@ int vchroot_expand(struct vchroot_expand_args* args)
 	}
 
 	int rv;
-#ifndef TEST
-	if (!vchroot_fast(&ctxt, input_path, &rv)) // x86Sim
-#endif
+	bool fast = allow_fast && vchroot_fast(&ctxt, input_path, &rv);
+	if (used_fast)
+		*used_fast = fast;
+	if (!fast)
 		rv = vchroot_run(input_path, &ctxt);
 	if (ctxt.current_path_len > 0)
 		strcpy(args->path, ctxt.current_path);
@@ -772,6 +835,11 @@ int vchroot_expand(struct vchroot_expand_args* args)
 		strcpy(args->path, "/");
 
 	return rv;
+}
+
+int vchroot_expand(struct vchroot_expand_args* args)
+{
+	return vchroot_expand_ex(args, true, NULL);
 }
 
 static int vchroot_run(const char* input_path, struct context* ctxt)

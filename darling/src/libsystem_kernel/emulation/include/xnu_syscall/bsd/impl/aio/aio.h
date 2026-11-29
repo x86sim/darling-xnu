@@ -1,7 +1,7 @@
 #ifndef DARLING_EMULATION_AIO_H
 #define DARLING_EMULATION_AIO_H
 
-// x86Sim: POSIX asynchronous I/O (BSD syscalls 313-320, 421). See aio.c.
+// POSIX asynchronous I/O (BSD syscalls 313-320, 421). See aio.c.
 
 long sys_aio_fsync(int op, void* aiocbp);
 long sys_aio_return(void* aiocbp);

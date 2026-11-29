@@ -1,6 +1,6 @@
 #include <darling/emulation/xnu_syscall/bsd/bsd_syscall_table.h>
 
-#include <darling/emulation/xnu_syscall/bsd/impl/aio/aio.h> // x86Sim
+#include <darling/emulation/xnu_syscall/bsd/impl/aio/aio.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/audit/audit_addr.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/audit/auditon.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/audit/audit.h>
@@ -246,10 +246,10 @@
 long sys_persona(uint32_t operation, uint32_t flags, void* info, void* id, void* idlen, char* path); // x86Sim
 long sys_memorystatus_control(uint32_t command, int32_t pid, uint32_t flags, void* buffer, unsigned long size); // x86Sim
 long sys_x86sim_quotactl(void); // x86Sim Align 1 (process/memorystatus.c)
-long sys_x86sim_process_policy(int scope, int action, int policy, int subtype, void* attrp, int pid, unsigned long long tid); // x86Sim (process/memorystatus.c)
 long sys_x86sim_proc_rlimit_control(int pid, int flavor, void* arg); // x86Sim Align 1
 long sys_x86sim_telemetry(void); // x86Sim Align 1
 long sys_kqueue_workloop_ctl(unsigned long cmd, uint64_t options, void* addr, unsigned long sz); // x86Sim
+long sys_process_policy(int scope, int action, int policy, int subtype, void* attrp, int pid, unsigned long long tid);
 
 void* __bsd_syscall_table[BSD_SYSCALL_TABLE_SIZE] = {
 	[0] = sys_syscall,
@@ -433,16 +433,16 @@ void* __bsd_syscall_table[BSD_SYSCALL_TABLE_SIZE] = {
 	[308] = sys_psynch_rw_unlock,
 	[310] = sys_getsid,
 	[312] = sys_psynch_cvclrprepost,
-	[313] = sys_aio_fsync, // x86Sim
-	[314] = sys_aio_return, // x86Sim
-	[315] = sys_aio_suspend, // x86Sim
-	[316] = sys_aio_cancel, // x86Sim
-	[317] = sys_aio_error, // x86Sim
-	[318] = sys_aio_read, // x86Sim
-	[319] = sys_aio_write, // x86Sim
-	[320] = sys_lio_listio, // x86Sim
+	[313] = sys_aio_fsync,
+	[314] = sys_aio_return,
+	[315] = sys_aio_suspend,
+	[316] = sys_aio_cancel,
+	[317] = sys_aio_error,
+	[318] = sys_aio_read,
+	[319] = sys_aio_write,
+	[320] = sys_lio_listio,
 	[322] = sys_iopolicysys,
-	[323] = sys_x86sim_process_policy, // x86Sim
+	[323] = sys_process_policy,
 	[327] = sys_issetugid,
 	[328] = sys_pthread_kill,
 	[329] = sys_sigprocmask, // __pthread_sigmask
@@ -517,7 +517,7 @@ void* __bsd_syscall_table[BSD_SYSCALL_TABLE_SIZE] = {
 	[416] = sys_waitid_nocancel,
 	[417] = sys_poll_nocancel,
 	[420] = sys_sem_wait_nocancel,
-	[421] = sys_aio_suspend_nocancel, // x86Sim
+	[421] = sys_aio_suspend_nocancel,
 	[422] = sys_sigwait_nocancel,
 	[423] = sys_semwait_signal_nocancel,
 	[427] = sys_fsgetpath,
