@@ -11,6 +11,7 @@
 #include <darling/emulation/conversion/common_at.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/misc/bsdflags.h> // x86Sim
 #include <darling/emulation/xnu_syscall/bsd/helper/misc/purgeable.h> // x86Sim
+#include <darling/emulation/xnu_syscall/bsd/helper/misc/crtime.h> // x86Sim
 #include <darling/emulation/conversion/stat/common.h>
 #include <darling/emulation/linux_premigration/vchroot_expand.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/misc/fdpath.h>
@@ -353,6 +354,20 @@ struct xnu_attrlist* alist, void *attributeBuffer, __SIZE_TYPE__ bufferSize, uns
 	isdir = S_ISDIR(st.st_mode);
 	if (objfd >= 0 && !S_ISLNK(st.st_mode)) // x86Sim: chflags flags (helper/misc/bsdflags.h)
 		st.st_flags = darling_bsdflags_get_fd(objfd);
+	// x86Sim: the creation time setattrlist kept (helper/misc/crtime.h); the date added stays what it was
+	__typeof__(st.st_birthtimespec) added = st.st_birthtimespec;
+	if (objfd >= 0 && !S_ISLNK(st.st_mode))
+	{
+		char cpath[32];
+		struct x86sim_crtime ct;
+		if (x86sim_crtime_get(darling_bsdflags_fd_path(objfd, cpath), 0, &ct))
+		{
+			long sec, nsec;
+			x86sim_crtime_apply(&ct, &sec, &nsec, st.st_mtimespec.tv_sec, st.st_mtimespec.tv_nsec);
+			st.st_birthtimespec.tv_sec = sec;
+			st.st_birthtimespec.tv_nsec = nsec;
+		}
+	}
 	if (isdir)
 		dir = alist->dirattr;
 	else
@@ -665,7 +680,7 @@ struct xnu_attrlist* alist, void *attributeBuffer, __SIZE_TYPE__ bufferSize, uns
 	if (common & ATTR_CMN_FULLPATH)
 		getattr_put_ref(&p, fullpath);
 	if (common & ATTR_CMN_ADDEDTIME)
-		getattr_put_ts(&p, st.st_birthtimespec.tv_sec, st.st_birthtimespec.tv_nsec);
+		getattr_put_ts(&p, added.tv_sec, added.tv_nsec);
 	if (common & ATTR_CMN_ERROR)
 		getattr_put_u32(&p, 0);
 	if (common & ATTR_CMN_DATA_PROTECT_FLAGS)
