@@ -11,6 +11,9 @@
 #include <darling/emulation/xnu_syscall/bsd/helper/network/tcpinfo.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/network/getsockname.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/network/getpeername.h>
+#ifndef LINUX_SYS_GETSOCKOPT
+#define LINUX_SYS_GETSOCKOPT 15 // i386 socketcall number
+#endif
 
 extern void* memset(void* dest, int c, __SIZE_TYPE__ n);
 extern int memcmp(const void* a, const void* b, __SIZE_TYPE__ n);
