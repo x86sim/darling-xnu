@@ -8,6 +8,9 @@
 #include <darling/emulation/common/bsdthread/per_thread_wd.h>
 
 #include <stddef.h>
+#include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
+#include <darling/emulation/common/simple.h>
+#include <darling/emulation/conversion/common_at.h>
 
 unsigned long sockaddr_fixup_size_from_bsd(const void* bsd_sockaddr, int bsd_sockaddr_len) {
 	unsigned long size = bsd_sockaddr_len;
@@ -51,7 +54,77 @@ static void copy_path(char* dest, __SIZE_TYPE__ dest_size, const struct sockaddr
 }
 
 int sockaddr_fixup_from_bsd(struct sockaddr_fixup* out, const void* bsd_sockaddr, int bsd_sockaddr_len) {
+	return sockaddr_fixup_from_bsd_fd(out, bsd_sockaddr, bsd_sockaddr_len, NULL);
+}
+
+/* x86Sim: a path that fits Darwin's 104-byte sun_path can be longer than Linux's 108 once vchroot_expand() puts the
+ * prefix in front of it (launchd_sim's SecureSocketWithKey sockets: /private/var/tmp/com.apple.launchd.<rand>/
+ * com.apple.testmanagerd.unix-domain.socket). It was cut to fit, so bind() made a socket at another path, launchd_sim's
+ * next step on the real path failed ("error = 1", never listened) and every connect() to it was refused. Such a path
+ * goes through a short alias of its directory instead: /tmp/.x86sim-afu/<hash of the directory>, a symlink to it,
+ * made once (the kernel resolves the alias to the same socket; the hash is of the whole host path, so phones and users
+ * have their own). The alias is a path that stays valid, so the
+ * address the kernel keeps for the socket (getsockname, accept, getpeername, recvfrom) means the same socket: the
+ * way back, sockaddr_fixup_from_linux(), turns it into the program's own path again. (An O_PATH descriptor's
+ * /proc/self/fd/<n>/<name> did the same for bind and connect, but the kept address then named a closed descriptor.)
+ * *dirfd: always -1 (kept for the callers). */
+#define AFU_BASE "/tmp/.x86sim-afu"
+static int afu_base(char* out, int size) {
+	return __simple_snprintf(out, size, "%s", AFU_BASE);
+}
+// the alias of a host directory: <base>/<16 hex digits of its FNV-1a hash>, made (a symlink) if missing; 0 or -1
+static int afu_alias(const char* dir, char* out, int size) {
+	unsigned long long h = 1469598103934665603ULL;
+	char base[64], link[1024];
+	for (const char* c = dir; *c; c++)
+		h = (h ^ (unsigned char) *c) * 1099511628211ULL;
+	afu_base(base, sizeof(base));
+	if (LINUX_SYSCALL(__NR_mkdirat, LINUX_AT_FDCWD, base, 01777) == 0)
+		LINUX_SYSCALL(__NR_fchmodat, LINUX_AT_FDCWD, base, 01777);   // (as /tmp: every user's aliases, each its own)
+	// (__simple_snprintf has no %llx nor field widths: two halves)
+	__simple_snprintf(out, size, "%s/%x-%x", base, (unsigned) (h >> 32), (unsigned) h);
+	int n = LINUX_SYSCALL(__NR_readlinkat, LINUX_AT_FDCWD, out, link, sizeof(link) - 1);
+	if (n > 0) {
+		link[n] = '\0';
+		return strcmp(link, dir) == 0 ? 0 : -1;   // (another directory with the same hash: not this one's)
+	}
+	if (LINUX_SYSCALL(__NR_symlinkat, dir, LINUX_AT_FDCWD, out) == 0)
+		return 0;
+	n = LINUX_SYSCALL(__NR_readlinkat, LINUX_AT_FDCWD, out, link, sizeof(link) - 1);   // (made meanwhile by another process)
+	if (n > 0) {
+		link[n] = '\0';
+		return strcmp(link, dir) == 0 ? 0 : -1;
+	}
+	return -1;
+}
+// an alias path back to the directory's own (in place): 1 if it was one
+static int afu_resolve(char* path, int size) {
+	char base[64], alias[128], link[1024];
+	int bl = afu_base(base, sizeof(base));
+	if (strncmp(path, base, bl) != 0 || path[bl] != '/')
+		return 0;
+	const char* name = path + bl + 1;
+	while (*name && *name != '/')
+		name++;
+	if (*name != '/' || name - path >= (int) sizeof(alias))
+		return 0;
+	memcpy(alias, path, name - path);
+	alias[name - path] = '\0';
+	int n = LINUX_SYSCALL(__NR_readlinkat, LINUX_AT_FDCWD, alias, link, sizeof(link) - 1);
+	if (n <= 0)
+		return 0;
+	link[n] = '\0';
+	char full[1024];
+	__simple_snprintf(full, sizeof(full), "%s%s", link, name);
+	__simple_snprintf(path, size, "%s", full);
+	return 1;
+}
+
+int sockaddr_fixup_from_bsd_fd(struct sockaddr_fixup* out, const void* bsd_sockaddr, int bsd_sockaddr_len, int* dirfd) {
 	int ret = bsd_sockaddr_len;
+
+	if (dirfd)
+		*dirfd = -1;
 
 	memcpy(out, bsd_sockaddr, bsd_sockaddr_len);
 
@@ -68,6 +141,22 @@ int sockaddr_fixup_from_bsd(struct sockaddr_fixup* out, const void* bsd_sockaddr
 		if (ret < 0)
 			return errno_linux_to_bsd(ret);
 
+		if (dirfd && strlen(vc.path) >= sizeof(out->sun_path) && vc.path[0] == '/') {
+			char* slash = vc.path + strlen(vc.path);
+			while (slash > vc.path && *slash != '/')
+				slash--;
+			char alias[128];
+			if (slash > vc.path && strlen(slash + 1) + 48 < sizeof(out->sun_path)) {
+				int ok;
+				*slash = '\0';
+				ok = afu_alias(vc.path, alias, sizeof(alias));
+				*slash = '/';
+				if (ok == 0) {
+					__simple_snprintf(out->sun_path, sizeof(out->sun_path), "%s/%s", alias, slash + 1);
+					return (int) (offsetof(struct sockaddr_fixup, sun_path) + strlen(out->sun_path) + 1);
+				}
+			}
+		}
 		strncpy(out->sun_path, vc.path, sizeof(out->sun_path) - 1);
 		out->sun_path[sizeof(out->sun_path) - 1] = '\0';
 		/* + 1 for the NUL terminator: a sockaddr length is the offset of the
@@ -110,6 +199,7 @@ int sockaddr_fixup_from_linux(struct sockaddr_fixup* out, const void* linux_sock
 			if (plen >= (int)sizeof(vc.path)) plen = sizeof(vc.path) - 1;
 			memcpy(vc.path, tmp.sa.sun_path, plen);
 			vc.path[plen] = '\0';
+			afu_resolve(vc.path, sizeof(vc.path));   // (a long path's alias: the path the program used)
 
 			ret = vchroot_unexpand(&vc);
 			if (ret < 0)

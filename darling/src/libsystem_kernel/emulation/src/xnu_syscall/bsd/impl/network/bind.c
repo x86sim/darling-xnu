@@ -19,14 +19,14 @@ extern char *strncpy(char *dest, const char *src, __SIZE_TYPE__ n);
 
 long sys_bind(int fd, const void* name, int socklen)
 {
-	int ret;
+	int ret, dirfd = -1;
 	struct sockaddr_fixup* fixed;
 
 	if (socklen > 512)
 		return -EINVAL;
 
 	fixed = __builtin_alloca(sockaddr_fixup_size_from_bsd(name, socklen));
-	ret = socklen = sockaddr_fixup_from_bsd(fixed, name, socklen);
+	ret = socklen = sockaddr_fixup_from_bsd_fd(fixed, name, socklen, &dirfd);
 	if (ret < 0)
 		return ret;
 
@@ -35,6 +35,8 @@ long sys_bind(int fd, const void* name, int socklen)
 #else
 	ret = LINUX_SYSCALL(__NR_bind, fd, fixed, socklen);
 #endif
+	if (dirfd >= 0)   // (a long path, bound through its directory's descriptor: duct.c)
+		LINUX_SYSCALL1(__NR_close, dirfd);
 
 	if (ret < 0)
 		ret = errno_linux_to_bsd(ret);

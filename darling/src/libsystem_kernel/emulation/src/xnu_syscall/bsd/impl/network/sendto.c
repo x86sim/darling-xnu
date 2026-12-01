@@ -34,7 +34,7 @@ long sys_sendto_nocancel(int fd, const void* buffer, unsigned long length,
 static long sys_sendto_common(int fd, const void* buffer, unsigned long length,
 		int flags, const void* sockaddr, int socklen, bool cancelable)
 {
-	int ret, linux_flags;
+	int ret, linux_flags, dirfd = -1;
 
 	struct sockaddr_fixup* fixed = NULL;
 	long route_ret;
@@ -48,7 +48,7 @@ static long sys_sendto_common(int fd, const void* buffer, unsigned long length,
 
 	if (sockaddr != NULL) {
 		fixed = __builtin_alloca(sockaddr_fixup_size_from_bsd(sockaddr, socklen));
-		ret = socklen = sockaddr_fixup_from_bsd(fixed, sockaddr, socklen);
+		ret = socklen = sockaddr_fixup_from_bsd_fd(fixed, sockaddr, socklen, &dirfd);
 		if (ret < 0)
 			return ret;
 	}
@@ -67,6 +67,8 @@ static long sys_sendto_common(int fd, const void* buffer, unsigned long length,
 	ret = LINUX_SYSCALL_C(cancelable, __NR_sendto, fd, buffer, length,
 			linux_flags, fixed, socklen);
 #endif
+	if (dirfd >= 0)   // (a long path, reached through its directory's descriptor: duct.c)
+		LINUX_SYSCALL1(__NR_close, dirfd);
 
 	if (ret < 0) {
 		ret = errno_linux_to_bsd(ret);

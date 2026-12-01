@@ -81,25 +81,30 @@ long sys_connect_nocancel(int fd, const void* name, int socklen)
 
 static long sys_connect_common(int fd, const void* name, int socklen, bool cancelable)
 {
-	int ret;
+	int ret, dirfd = -1;
 	struct sockaddr_fixup* fixed;
 
 	if (socklen > 512)
 		return -EINVAL;
 
 	fixed = __builtin_alloca(sockaddr_fixup_size_from_bsd(name, socklen));
-	ret = socklen = sockaddr_fixup_from_bsd(fixed, name, socklen);
+	ret = socklen = sockaddr_fixup_from_bsd_fd(fixed, name, socklen, &dirfd);
 	if (ret < 0)
 		return ret;
 
-	if (((const struct sockaddr*) name)->sa_family != AF_UNSPEC && stream_already_connected(fd))
+	if (((const struct sockaddr*) name)->sa_family != AF_UNSPEC && stream_already_connected(fd)) {
+		if (dirfd >= 0)
+			LINUX_SYSCALL1(__NR_close, dirfd);
 		return -EISCONN;
+	}
 
 #ifdef __NR_socketcall
 	ret = LINUX_SYSCALL_C(cancelable, __NR_socketcall, LINUX_SYS_CONNECT, ((long[6]) { fd, fixed, socklen }));
 #else
 	ret = LINUX_SYSCALL_C(cancelable, __NR_connect, fd, fixed, socklen);
 #endif
+	if (dirfd >= 0)   // (a long path, reached through its directory's descriptor: duct.c)
+		LINUX_SYSCALL1(__NR_close, dirfd);
 
 	if (ret < 0)
 		ret = errno_linux_to_bsd(ret);
