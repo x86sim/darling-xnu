@@ -8,6 +8,9 @@
 #include <darling/emulation/common/bsdthread/per_thread_wd.h>
 
 #include <stddef.h>
+#include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
+#include <darling/emulation/common/simple.h>
+#include <darling/emulation/conversion/common_at.h>
 
 unsigned long sockaddr_fixup_size_from_bsd(const void* bsd_sockaddr, int bsd_sockaddr_len) {
 	unsigned long size = bsd_sockaddr_len;
@@ -51,7 +54,21 @@ static void copy_path(char* dest, __SIZE_TYPE__ dest_size, const struct sockaddr
 }
 
 int sockaddr_fixup_from_bsd(struct sockaddr_fixup* out, const void* bsd_sockaddr, int bsd_sockaddr_len) {
+	return sockaddr_fixup_from_bsd_fd(out, bsd_sockaddr, bsd_sockaddr_len, NULL);
+}
+
+/* x86Sim: a path that fits Darwin's 104-byte sun_path can be longer than Linux's 108 once vchroot_expand() puts the
+ * prefix in front of it (launchd_sim's SecureSocketWithKey sockets: /private/var/tmp/com.apple.launchd.<rand>/
+ * com.apple.testmanagerd.unix-domain.socket). It was cut to fit, so bind() made a socket at another path, launchd_sim's
+ * next step on the real path failed ("error = 1", never listened) and every connect() to it was refused. Such a path
+ * goes through its directory instead: an O_PATH descriptor of the directory and /proc/self/fd/<fd>/<name>, which the
+ * kernel resolves to the same place. The descriptor is handed back in *dirfd (the caller closes it after the call);
+ * without dirfd the path is cut as before. */
+int sockaddr_fixup_from_bsd_fd(struct sockaddr_fixup* out, const void* bsd_sockaddr, int bsd_sockaddr_len, int* dirfd) {
 	int ret = bsd_sockaddr_len;
+
+	if (dirfd)
+		*dirfd = -1;
 
 	memcpy(out, bsd_sockaddr, bsd_sockaddr_len);
 
@@ -68,6 +85,23 @@ int sockaddr_fixup_from_bsd(struct sockaddr_fixup* out, const void* bsd_sockaddr
 		if (ret < 0)
 			return errno_linux_to_bsd(ret);
 
+		if (dirfd && strlen(vc.path) >= sizeof(out->sun_path) && vc.path[0] == '/') {
+			char* slash = vc.path + strlen(vc.path);
+			while (slash > vc.path && *slash != '/')
+				slash--;
+			if (slash > vc.path && strlen(slash + 1) + 32 < sizeof(out->sun_path)) {
+				int dfd;
+				*slash = '\0';
+				dfd = LINUX_SYSCALL(__NR_openat, LINUX_AT_FDCWD, vc.path,
+					010000000 /* O_PATH */ | 0200000 /* O_DIRECTORY */ | 02000000 /* O_CLOEXEC */, 0);
+				*slash = '/';
+				if (dfd >= 0) {
+					__simple_snprintf(out->sun_path, sizeof(out->sun_path), "/proc/self/fd/%d/%s", dfd, slash + 1);
+					*dirfd = dfd;
+					return (int) (offsetof(struct sockaddr_fixup, sun_path) + strlen(out->sun_path) + 1);
+				}
+			}
+		}
 		strncpy(out->sun_path, vc.path, sizeof(out->sun_path) - 1);
 		out->sun_path[sizeof(out->sun_path) - 1] = '\0';
 		/* + 1 for the NUL terminator: a sockaddr length is the offset of the
