@@ -5,6 +5,7 @@
 #include <sys/fcntl.h>
 
 #include <darling/emulation/conversion/stat/common.h>
+#include <darling/emulation/conversion/common_at.h>
 #include <darling/emulation/common/base.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/common/simple.h>

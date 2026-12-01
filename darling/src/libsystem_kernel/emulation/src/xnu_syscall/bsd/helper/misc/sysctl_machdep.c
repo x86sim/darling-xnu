@@ -2,6 +2,7 @@
 
 #include <sys/errno.h>
 #include <alloca.h>
+#include <darling/emulation/common/string.h>
 
 #include <darling/emulation/common/simple.h>
 #include <darling/emulation/conversion/fcntl/open.h>

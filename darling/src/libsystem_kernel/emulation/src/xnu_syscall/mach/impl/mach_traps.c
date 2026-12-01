@@ -519,7 +519,7 @@ static kern_return_t x86sim_protect_max(unsigned long start, unsigned long end, 
 	struct simple_readline_buf rbuf;
 	char line[512];
 	unsigned long covered = start;
-	int fd = LINUX_SYSCALL(__NR_open, "/proc/self/maps", 0 /* O_RDONLY */);
+	int fd = LINUX_SYSCALL(__NR_openat, -100 /* AT_FDCWD */, "/proc/self/maps", 0 /* O_RDONLY */);
 	if (fd < 0)
 		return KERN_SUCCESS; // can't look: leave it as is (never grant)
 	__simple_readline_init(&rbuf);

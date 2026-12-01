@@ -20,6 +20,7 @@ int epoll_create (int __size)
 
 		return rv;
 	#else
+		extern int epoll_create1(int __flags);
 		// The size argument in __NR_epoll_create is ignored
 		return epoll_create1(0);
 	#endif

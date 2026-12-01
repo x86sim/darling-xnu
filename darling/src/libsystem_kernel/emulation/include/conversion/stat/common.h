@@ -192,6 +192,14 @@ struct linux_statfs64
 
 #include <darling/emulation/conversion/stat/types.h>
 
+// The fstatat syscall that fills struct linux_stat: fstatat64 on i386 (struct stat64), newfstatat elsewhere. arm64 has
+// no stat/lstat/newstat, so stat(path) is LINUX_SYSCALL(LINUX_NR_FSTATAT, LINUX_AT_FDCWD, path, &st, 0).
+#ifdef __i386__
+#	define LINUX_NR_FSTATAT __NR_fstatat64
+#else
+#	define LINUX_NR_FSTATAT __NR_newfstatat
+#endif
+
 void stat_linux_to_bsd(const struct linux_stat* lstat, struct stat* stat);
 void stat_linux_to_bsd64(const struct linux_stat* lstat, darling_stat64_t* stat);
 // chflags flags are held in a Linux extended attribute; stat64 is opaque here.

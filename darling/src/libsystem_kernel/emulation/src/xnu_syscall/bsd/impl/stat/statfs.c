@@ -5,6 +5,7 @@
 #include <sys/errno.h>
 
 #include <darling/emulation/conversion/stat/common.h>
+#include <darling/emulation/conversion/common_at.h>
 #include <darling/emulation/common/base.h>
 #include <darling/emulation/conversion/errno.h>
 #include <darling/emulation/common/simple.h>
@@ -144,7 +145,7 @@ int statfs_subvol_root(const char* linux_path, unsigned long long dev, char* out
 			plen--; // drop the '/' unless the parent is "/"
 		saved = cur[plen];
 		cur[plen] = 0;
-		if (LINUX_SYSCALL(__NR_stat, cur, &pst) != 0 || pst.st_dev != dev)
+		if (LINUX_SYSCALL(LINUX_NR_FSTATAT, LINUX_AT_FDCWD, cur, &pst, 0) != 0 || pst.st_dev != dev)
 		{
 			cur[plen] = saved;
 			break;
@@ -186,7 +187,7 @@ int statfs_extra_root(int i, char* out, unsigned long outsize, unsigned long lon
 		vc.flags = VCHROOT_FOLLOW;
 		vc.dfd = get_perthread_wd();
 		strcpy(vc.path, "/");
-		if (vchroot_expand(&vc) < 0 || LINUX_SYSCALL(__NR_stat, vc.path, &st) != 0
+		if (vchroot_expand(&vc) < 0 || LINUX_SYSCALL(LINUX_NR_FSTATAT, LINUX_AT_FDCWD, vc.path, &st, 0) != 0
 			|| statfs_subvol_root(vc.path, st.st_dev, out, outsize) != 0)
 		{
 			out[0] = 0;
@@ -262,7 +263,7 @@ void statfs_fill_mount_info(const char* linux_path, unsigned long long dev, stru
 	{
 		struct linux_stat mst;
 		char root[1024];
-		if (LINUX_SYSCALL(__NR_stat, best, &mst) == 0 && mst.st_dev != dev
+		if (LINUX_SYSCALL(LINUX_NR_FSTATAT, LINUX_AT_FDCWD, best, &mst, 0) == 0 && mst.st_dev != dev
 			&& statfs_subvol_root(linux_path, dev, root, sizeof(root)) == 0)
 		{
 			statfs_remember_subvol(root, dev);
@@ -303,7 +304,7 @@ long sys_statfs64(const char* path, struct bsd_statfs64* buf)
 
 	// x86Sim: f_fsid = { st_dev, 0 } as on Darwin, matching ATTR_CMN_FSID/ATTR_CMN_DEVID from
 	// getattrlist (callers compare them, and pass the fsid to fsgetpath/openbyid_np).
-	if (LINUX_SYSCALL(__NR_stat, vc.path, &lst) == 0)
+	if (LINUX_SYSCALL(LINUX_NR_FSTATAT, LINUX_AT_FDCWD, vc.path, &lst, 0) == 0)
 		buf->f_fsid = (unsigned int) lst.st_dev;
 	else
 		lst.st_dev = 0;

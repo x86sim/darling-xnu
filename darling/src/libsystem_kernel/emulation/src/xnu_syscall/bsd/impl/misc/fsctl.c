@@ -94,7 +94,7 @@ static int syncroot_realpath(const char* lpath, char* buf, int size)
 			buf[i] = lpath[i];
 		return n;
 	}
-	long n = LINUX_SYSCALL(__NR_readlink, lpath, buf, size - 1);
+	long n = LINUX_SYSCALL(__NR_readlinkat, -100 /* AT_FDCWD */, lpath, buf, size - 1);
 	if (n <= 0)
 		return -1;
 	buf[n] = 0;
@@ -126,8 +126,8 @@ static uint64_t parent_syncroot(const char* lpath)
 		n = n > 1 ? n - 1 : 1;
 		if (is_syncroot(buf))
 		{
-			unsigned long st[18];
-			return LINUX_SYSCALL(__NR_newfstatat, -100, buf, st, 0) == 0 ? st[1] : 0;
+			struct linux_stat st;
+			return LINUX_SYSCALL(LINUX_NR_FSTATAT, -100, buf, &st, 0) == 0 ? st.st_ino : 0;
 		}
 		if (n == 1)
 			return 0;
@@ -140,17 +140,16 @@ struct apfs_dir_stats_req { uint64_t flags, num_children, total_size, chained_ke
 #define DIRSTAT_MAX_DEPTH 32
 #define DIRSTAT_MAX_ENTRIES 50000
 
-// Linux struct stat (x86_64): st_ino at 8, st_mode at 24, st_size at 48, st_ctim at 104
 static int dirstat_lstat(int dfd, const char* name, uint64_t* ino, uint32_t* mode, uint64_t* size, uint64_t* ctime_ns)
 {
-	unsigned long st[18];
+	struct linux_stat st;
 	// the directory itself is often /proc/self/fd/N (ffsctl): followed; entries below it are not
-	if (LINUX_SYSCALL(__NR_newfstatat, dfd, name, st, dfd == -100 ? 0 : 0x100 /* AT_SYMLINK_NOFOLLOW */) < 0)
+	if (LINUX_SYSCALL(LINUX_NR_FSTATAT, dfd, name, &st, dfd == -100 ? 0 : 0x100 /* AT_SYMLINK_NOFOLLOW */) < 0)
 		return -1;
-	*ino = st[1];
-	*mode = ((unsigned int*) st)[6];
-	*size = st[6];
-	*ctime_ns = st[13] * 1000000000ull + st[14];
+	*ino = st.st_ino;
+	*mode = st.st_mode;
+	*size = st.st_size;
+	*ctime_ns = (uint64_t) st.st_ctime * 1000000000ull + st.st_ctime_nsec;
 	return 0;
 }
 
@@ -309,7 +308,7 @@ static long fsctl_common(unsigned long cmd, void* data, const char* lpath)
 			info->flags = x86sim_purgeable_flags(&pr);
 			info->gencount = pr.mark >> 32;
 			info->syncroot = pr.syncroot;
-			if (LINUX_SYSCALL(__NR_newfstatat, -100, lpath, &lst, 0) == 0)
+			if (LINUX_SYSCALL(LINUX_NR_FSTATAT, -100, lpath, &lst, 0) == 0)
 			{
 				info->atime_ns = (uint64_t) lst.st_atime * 1000000000ull + lst.st_atime_nsec;
 				info->size = (uint64_t) lst.st_blocks * 512;
@@ -328,7 +327,7 @@ static long fsctl_common(unsigned long cmd, void* data, const char* lpath)
 				return -EINVAL;
 			if (hdr.magic != DECMPFS_MAGIC || !(hdr.type & 0x80000000u))
 				return -EINVAL;   // not a dataless header: nothing purges a file's data here
-			if (LINUX_SYSCALL(__NR_newfstatat, -100, lpath, &lst, 0) < 0 || (lst.st_mode & 0170000) != 0100000)
+			if (LINUX_SYSCALL(LINUX_NR_FSTATAT, -100, lpath, &lst, 0) < 0 || (lst.st_mode & 0170000) != 0100000)
 				return -EINVAL;
 			uint64_t freed = (uint64_t) lst.st_blocks * 512;
 			long r = LINUX_SYSCALL(__NR_truncate, lpath, 0);
@@ -396,7 +395,7 @@ long sys_fsctl(const char* path, unsigned long cmd, void* data, unsigned int opt
 long sys_ffsctl(int fd, unsigned long cmd, void* data, unsigned int options)
 {
 	uint64_t st[32];   // a Darwin struct stat64 (144 bytes); only whether fd is valid matters
-	long rv = sys_fstat64(fd, (struct stat64*) st);
+	long rv = sys_fstat64(fd, (darling_stat64_t*) st);
 	if (rv < 0)
 		return rv;
 	char buf[32];
