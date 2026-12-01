@@ -2,15 +2,60 @@ name: Darling CI (Submodule)
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "x86sim" ]
   pull_request:
     types: [ synchronize, opened, reopened, ready_for_review ]
 
+# The steps of darlinghq/darling-shared_github_actions@submodule_full_regression_v1, building x86Sim's Darling
+# (x86sim/darling, branch x86sim) instead of darlinghq/darling: this branch calls darlingserver RPCs only x86Sim's
+# darlingserver has (spawn_exec, x86sim_memfd_for_region, ...), so against upstream's it never links.
+# The Mach-O part is built for i386, x86_64 and arm64 (debian/rules' DARLING_DEB_ARCHS).
 jobs:
   full_regression:
     runs-on: ubuntu-latest
     steps:
-      - name: Run Shared Action
-        uses: darlinghq/darling-shared_github_actions@submodule_full_regression_v1
+      - name: Checkout Darling
+        uses: actions/checkout@v4
         with:
-          submodule-path: src/external/xnu
+          repository: x86sim/darling
+          ref: x86sim
+
+      # x86sim/darling's .gitmodules has SSH URLs; every fork is public, so fetch them over HTTPS
+      - name: Checkout submodules
+        run: |
+          git config --global url."https://github.com/".insteadOf git@github.com:
+          git submodule update --init --recursive --depth 1 --jobs 8
+
+      - name: Delete 'src/external/xnu' submodule
+        run: rm -r src/external/xnu
+
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          path: src/external/xnu
+          submodules: recursive
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update && sudo apt-get install devscripts equivs debhelper
+          sudo mk-build-deps -i -r -t "apt-get --no-install-recommends -y" debian/control
+
+      # see https://github.com/actions/virtual-environments/issues/2606#issuecomment-772683150
+      - name: Free up space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+
+      # make -k: one run reports every target that fails, not only the first (debuild clears the environment
+      # unless told to keep a variable)
+      - name: Build DEBs
+        run: |
+          echo 'DEBUILD_PRESERVE_ENVVARS=MAKEFLAGS' >> ~/.devscripts
+          MAKEFLAGS=-k ./tools/debian/make-deb
+
+      - name: Move DEBs
+        run: mkdir dist && mv ../*.deb dist
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4.1.0
+        with:
+          name: 'debs'
+          path: dist/
