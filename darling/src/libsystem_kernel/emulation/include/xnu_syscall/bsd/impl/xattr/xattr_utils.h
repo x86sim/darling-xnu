@@ -87,14 +87,15 @@ static inline int xattr_is_darwin_visible(const char* name, unsigned long len)
 		if (name[i] != XATTR_LINUX_NAMESPACE[i])
 			return 0;
 	}
-	// x86Sim: chflags' storage (helper/misc/bsdflags.h) is not a Darwin attribute
+	// x86Sim: chflags' storage (helper/misc/bsdflags.h) and the creation time (helper/misc/crtime.h) are not Darwin
+	// attributes
 	{
-		static const char hidden[] = "user.x86sim.bsdflags";
-		if (len == sizeof(hidden) - 1)
+		static const char* const hidden[] = { "user.x86sim.bsdflags", "user.x86sim.crtime" };
+		for (unsigned long h = 0; h < sizeof(hidden) / sizeof(hidden[0]); h++)
 		{
-			for (i = 0; i < len && name[i] == hidden[i]; i++)
+			for (i = 0; i < len && hidden[h][i] && name[i] == hidden[h][i]; i++)
 				;
-			if (i == len)
+			if (i == len && !hidden[h][i])
 				return 0;
 		}
 	}
@@ -159,6 +160,11 @@ static inline long xattr_list_to_darwin(int call_nr, long target, char* namebuf,
 		// attribute; keep it out of the guest-visible xattr list.
 		static const char hidden[] = "darling.bsdflags";
 		if (len == sizeof(hidden) - 1 && __builtin_memcmp(name, hidden, len) == 0)
+			continue;
+		// x86Sim: nor is a file's decmpfs header (a dataless File Provider file keeps one, misc/fsctl.c
+		// APFSIOC_PURGE_SINGLE_FILE): XNU lists it only with XATTR_SHOWCOMPRESSION, so copies never carry it
+		static const char decmpfs[] = "com.apple.decmpfs";
+		if (len == sizeof(decmpfs) - 1 && __builtin_memcmp(name, decmpfs, len) == 0)
 			continue;
 
 		if (namebuf != NULL && total + len + 1 <= size)

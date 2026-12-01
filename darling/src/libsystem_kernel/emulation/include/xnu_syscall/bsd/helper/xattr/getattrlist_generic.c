@@ -10,6 +10,8 @@
 #include <darling/emulation/conversion/fcntl/open.h>
 #include <darling/emulation/conversion/common_at.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/misc/bsdflags.h> // x86Sim
+#include <darling/emulation/xnu_syscall/bsd/helper/misc/purgeable.h> // x86Sim
+#include <darling/emulation/xnu_syscall/bsd/helper/misc/crtime.h> // x86Sim
 #include <darling/emulation/conversion/stat/common.h>
 #include <darling/emulation/linux_premigration/vchroot_expand.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/misc/fdpath.h>
@@ -352,6 +354,20 @@ struct xnu_attrlist* alist, void *attributeBuffer, __SIZE_TYPE__ bufferSize, uns
 	isdir = S_ISDIR(st.st_mode);
 	if (objfd >= 0 && !S_ISLNK(st.st_mode)) // x86Sim: chflags flags (helper/misc/bsdflags.h)
 		st.st_flags = darling_bsdflags_get_fd(objfd);
+	// x86Sim: the creation time setattrlist kept (helper/misc/crtime.h); the date added stays what it was
+	__typeof__(st.st_birthtimespec) added = st.st_birthtimespec;
+	if (objfd >= 0 && !S_ISLNK(st.st_mode))
+	{
+		char cpath[32];
+		struct x86sim_crtime ct;
+		if (x86sim_crtime_get(darling_bsdflags_fd_path(objfd, cpath), 0, &ct))
+		{
+			long sec, nsec;
+			x86sim_crtime_apply(&ct, &sec, &nsec, st.st_mtimespec.tv_sec, st.st_mtimespec.tv_nsec);
+			st.st_birthtimespec.tv_sec = sec;
+			st.st_birthtimespec.tv_nsec = nsec;
+		}
+	}
 	if (isdir)
 		dir = alist->dirattr;
 	else
@@ -664,7 +680,7 @@ struct xnu_attrlist* alist, void *attributeBuffer, __SIZE_TYPE__ bufferSize, uns
 	if (common & ATTR_CMN_FULLPATH)
 		getattr_put_ref(&p, fullpath);
 	if (common & ATTR_CMN_ADDEDTIME)
-		getattr_put_ts(&p, st.st_birthtimespec.tv_sec, st.st_birthtimespec.tv_nsec);
+		getattr_put_ts(&p, added.tv_sec, added.tv_nsec);
 	if (common & ATTR_CMN_ERROR)
 		getattr_put_u32(&p, 0);
 	if (common & ATTR_CMN_DATA_PROTECT_FLAGS)
@@ -844,7 +860,25 @@ struct xnu_attrlist* alist, void *attributeBuffer, __SIZE_TYPE__ bufferSize, uns
 	if (cmnext & ATTR_CMNEXT_CLONEID)
 		getattr_put_u64(&p, fileid); // x86Sim: an uncloned APFS file's clone ID is its own ID
 	if (cmnext & ATTR_CMNEXT_EXT_FLAGS)
-		getattr_put_u64(&p, 0);
+	{
+		// x86Sim: the flags FileProvider's VFS items take from APFS (helper/misc/purgeable.h): a file a File Provider
+		// marked purgeable (EF_IS_PURGEABLE: fileproviderd then reads its eviction urgency; without it every
+		// materialized file was nonEvictable), a sync root directory (EF_IS_SYNC_ROOT: the domain root,
+		// host/fpsim2host's sim_setSyncRoot mark, misc/fsctl.c)
+		uint64_t ef = 0;
+		if (objfd >= 0 && !S_ISLNK(st.st_mode))
+		{
+			char epath[32];
+			struct x86sim_purgeable pr;
+			int32_t sr;
+			darling_bsdflags_fd_path(objfd, epath);
+			if (!isdir && x86sim_purgeable_get(epath, &pr))
+				ef |= 0x8 /* EF_IS_PURGEABLE */;
+			if (isdir && LINUX_SYSCALL(__NR_getxattr, epath, "user.com.apple.x86sim.syncroot", &sr, sizeof(sr)) > 0)
+				ef |= 0x4 /* EF_IS_SYNC_ROOT */;
+		}
+		getattr_put_u64(&p, ef);
+	}
 	if (cmnext & ATTR_CMNEXT_RECURSIVE_GENCOUNT)
 		getattr_put_u64(&p, 0);
 	if (cmnext & ATTR_CMNEXT_ATTRIBUTION_TAG)

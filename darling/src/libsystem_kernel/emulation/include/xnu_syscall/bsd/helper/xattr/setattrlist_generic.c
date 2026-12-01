@@ -7,6 +7,7 @@
 #include <darling/emulation/conversion/common_at.h>
 #include <darling/emulation/linux_premigration/vchroot_expand.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
+#include <darling/emulation/xnu_syscall/bsd/helper/misc/crtime.h> // x86Sim
 
 extern char *strcpy(char *dest, const char *src);
 extern void *memcpy(void *dest, const void *src, __SIZE_TYPE__ n);
@@ -207,7 +208,16 @@ struct xnu_attrlist* alist, void *attributeBuffer, __SIZE_TYPE__ bufferSize, uns
 
 	if (alist->commonattr & ATTR_CMN_CRTIME)
 	{
+		// x86Sim: kept as APFS keeps it (helper/misc/crtime.h): it was dropped, and getattrlist read back a made-up
+		// one. Where Linux takes no user xattr (a symlink), it is dropped as before.
 		struct timespec* ts = (struct timespec*) next;
+		struct x86sim_crtime ct = { ts->tv_sec, ts->tv_nsec };
+#if HAS_PATH
+		LINUX_SYSCALL((linux_at_flag & LINUX_AT_SYMLINK_NOFOLLOW) ? __NR_lsetxattr : __NR_setxattr, vc.path,
+			X86SIM_CRTIME_XATTR, &ct, sizeof(ct), 0);
+#else
+		LINUX_SYSCALL(__NR_fsetxattr, fd, X86SIM_CRTIME_XATTR, &ct, sizeof(ct), 0);
+#endif
 		next += sizeof(struct timespec);
 	}
     if (alist->commonattr & ATTR_CMN_MODTIME)
