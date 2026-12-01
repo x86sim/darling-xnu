@@ -35,6 +35,9 @@ extern void* memcpy(void* destination, const void* source, __SIZE_TYPE__ n);
 #endif
 #define LINUX_F_SETFD 2
 #define LINUX_SYS_SOCKETPAIR 8
+#ifndef LINUX_SYS_SENDTO
+#define LINUX_SYS_SENDTO 11 // the i386 socketcall number, as impl/network/sendto.h
+#endif
 
 // XNU's private RTM_GET that only the sender sees (net/route.h, PRIVATE)
 #ifndef RTM_GET_SILENT
