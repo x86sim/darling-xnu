@@ -172,9 +172,7 @@ static long resolve(const char* path, uint32_t op)
 	while (got < sizeof(rep) && waited < X86SIM_NSPACE_TIMEOUT_MS)
 	{
 		struct { int fd; short events, revents; } pfd = { (int) fd, 1 /* POLLIN */, 0 };
-		// ppoll, not poll: arm64 Linux has no poll syscall (linux-generic.h has no __NR_poll)
-		struct { long tv_sec, tv_nsec; } ts = { 1, 0 };
-		r = LINUX_SYSCALL(__NR_ppoll, &pfd, 1, &ts, NULL, 0);
+		r = LINUX_SYSCALL(__NR_poll, &pfd, 1, 1000);
 		if (r == 0)
 		{
 			waited += 1000;

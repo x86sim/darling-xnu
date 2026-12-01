@@ -11,15 +11,6 @@
 #define LINUX_SOCK_CLOEXEC 02000000
 #define LINUX_NETLINK_ROUTE 0
 #define LINUX_MSG_TRUNC 0x20
-#ifndef LINUX_SYS_SOCKET
-#define LINUX_SYS_SOCKET 1 // i386 socketcall number
-#endif
-#ifndef LINUX_SYS_SENDTO
-#define LINUX_SYS_SENDTO 11 // i386 socketcall number
-#endif
-#ifndef LINUX_SYS_RECVFROM
-#define LINUX_SYS_RECVFROM 12 // i386 socketcall number
-#endif
 
 struct linux_sockaddr_nl {
 	unsigned short nl_family;

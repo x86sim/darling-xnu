@@ -194,11 +194,7 @@ void wqueue_entry_point_wrapper(void* self, int thread_port, void* stackaddr,
 	sigexc_thread_setup();
 	// x86Sim: remember where this thread entered _start_wqthread, so a reused thread can
 	// re-enter on the same (empty) stack, see wqueue_entry_point_asm_jump_entry_stack
-#ifdef __x86_64__
 	__asm__ __volatile__ ("movq %%rsp, %0" : "=r"(sp));
-#else
-	sp = 0; // the stack reset below is x86_64-only: other builds re-enter as before
-#endif
 	_pthread_setspecific_direct(__PTK_DARLING_WQ_ENTRY_SP, sp);
 	_pthread_setspecific_direct(__PTK_DARLING_WQ_FLAGS, reuse); // x86Sim: see wq_mgr_* in workq_kernreturn.c
 	wqueue_entry_point_asm_jump(self, thread_port, stackaddr, item, reuse, nevents);
@@ -214,7 +210,7 @@ void wqueue_entry_point_asm_jump_entry_stack(void* self, int thread_port, void* 
 	_pthread_setspecific_direct(__PTK_DARLING_WQ_FLAGS, reuse); // x86Sim: see wq_mgr_* in workq_kernreturn.c
 	if (entry_sp == 0)
 		wqueue_entry_point_asm_jump(self, thread_port, stackaddr, item, reuse, nevents);
-#ifdef __x86_64__
+
 	register void* arg1 asm("rdi") = self;
 	register int   arg2 asm("esi") = thread_port;
 	register void* arg3 asm("rdx") = stackaddr;
@@ -232,9 +228,6 @@ void wqueue_entry_point_asm_jump_entry_stack(void* self, int thread_port, void* 
 		[sp] "r"(sp), [entry] "r"(entry)
 	);
 	__builtin_unreachable();
-#else
-	wqueue_entry_point_asm_jump(self, thread_port, stackaddr, item, reuse, nevents);
-#endif
 }
 
 // Before you make any changes to the assembly code, I strongly recommend looking at the `_start_wqthread`

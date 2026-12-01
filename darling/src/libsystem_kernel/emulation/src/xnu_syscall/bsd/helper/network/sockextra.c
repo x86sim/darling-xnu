@@ -11,9 +11,6 @@
 #include <darling/emulation/xnu_syscall/bsd/helper/network/tcpinfo.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/network/getsockname.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/network/getpeername.h>
-#ifndef LINUX_SYS_GETSOCKOPT
-#define LINUX_SYS_GETSOCKOPT 15 // i386 socketcall number
-#endif
 
 extern void* memset(void* dest, int c, __SIZE_TYPE__ n);
 extern int memcmp(const void* a, const void* b, __SIZE_TYPE__ n);
@@ -200,9 +197,7 @@ struct xnu_so_cinforeq {
 	void* scir_aux_data;
 	uint32_t scir_aux_len;
 };
-#ifdef __LP64__ // the 64-bit user layout; the i386 build of this file has 4-byte pointers
 _Static_assert(sizeof(struct xnu_so_cinforeq) == 64, "so_cinforeq is 64 bytes");
-#endif
 #define CIF_CONNECTED 0x2
 #define CIF_BOUND_IF 0x10
 #define CIF_BOUND_IP 0x20
