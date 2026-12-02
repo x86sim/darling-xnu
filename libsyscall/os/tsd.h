@@ -56,6 +56,19 @@
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
 #endif
 
+#ifdef DARLING
+#ifdef __cplusplus
+extern "C" {
+#endif
+extern int __linux_syscall(int nr, ...);
+#ifdef __arm64__
+extern long sys_thread_get_rseq_cpu_id_offset(void);
+#endif
+#ifdef __cplusplus
+}
+#endif
+#endif
+
 extern void _thread_set_tsd_base(void *tsd_base);
 
 __attribute__((always_inline))
@@ -63,26 +76,6 @@ static __inline__ unsigned int
 _os_cpu_number(void)
 {
 #ifdef DARLING
-#if defined(__x86_64__) || defined(__i386__)
-	// x86Sim: Linux keeps (node << 12) | cpu in IA32_TSC_AUX (what the vDSO's getcpu reads); RDTSCP returns it
-	// without a syscall. libmalloc and libdispatch ask for the CPU on hot paths: one getcpu syscall each made
-	// ~30,000 syscalls a second in one thread of installd. CPUs without RDTSCP (CPUID 0x80000001 EDX bit 27) keep
-	// the syscall.
-	static int __os_rdtscp = -1;
-	if (__builtin_expect(__os_rdtscp < 0, 0)) {
-		unsigned int a = 0x80000001, b, c = 0, d;
-		__asm__ volatile("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
-		__os_rdtscp = (d >> 27) & 1;
-	}
-	if (__os_rdtscp) {
-		unsigned int aux, lo, hi;
-		__asm__ volatile("rdtscp" : "=a"(lo), "=d"(hi), "=c"(aux));
-		(void)lo; (void)hi;
-		return aux & 0xfff;
-	}
-#endif
-	extern int __linux_syscall(int nr, ...);
-
 #if defined(__x86_64__)
 	// Linux stores (node << 12) | cpu in IA32_TSC_AUX, which RDTSCP returns
 	// without entering the kernel; the vDSO's getcpu() reads it the same way.
@@ -116,6 +109,17 @@ _os_cpu_number(void)
 		__asm__ volatile ("rdtscp" : "=a" (lo), "=d" (hi), "=c" (aux));
 		(void) lo; (void) hi;
 		return aux & 0xfff;
+	}
+#elif defined(__arm64__)
+	// glibc registers rseq for every thread, so the kernel keeps its cpu_id
+	// current in the thread control block; it is negative until registered.
+	long rseq_offset = sys_thread_get_rseq_cpu_id_offset();
+	if (__builtin_expect(rseq_offset != 0, 1)) {
+		int cpu = __atomic_load_n(
+			(const int *)((const char *)__builtin_thread_pointer() + rseq_offset),
+			__ATOMIC_RELAXED);
+		if (__builtin_expect(cpu >= 0, 1))
+			return (unsigned int)cpu;
 	}
 #endif
 
