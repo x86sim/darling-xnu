@@ -32,6 +32,8 @@ enum {
 	_HW_ACTIVECPU = 1200, // x86Sim: activecpu, nperflevels, perflevel0.* (OID_AUTO in XNU)
 	_HW_NPERFLEVELS,
 	_HW_PERFLEVEL0,
+	_HW_PRODUCT = 1300, // x86Sim: product, target (OID_AUTO in XNU)
+	_HW_TARGET,
 };
 
 /*
@@ -122,6 +124,9 @@ static sysctl_handler(handle_cpusubtype);
 static sysctl_handler(handle_cputhreadtype);
 static sysctl_handler(handle_cpu64bitcapable);
 static sysctl_handler(handle_machine);
+static sysctl_handler(handle_model);
+static sysctl_handler(handle_product);
+static sysctl_handler(handle_target);
 static sysctl_handler(handle_cpufrequency);
 
 static sysctl_handler(handle_physicalcpu);
@@ -169,6 +174,11 @@ const struct known_sysctl sysctls_hw[] = {
 	{ .oid = _HW_CPUTHREADTYPE, .type = CTLTYPE_INT, .exttype = "", .name = "cputhreadtype", .handler = handle_cputhreadtype },
 	{ .oid = _HW_64BITCAPABLE, .type = CTLTYPE_INT, .exttype = "", .name = "cpu64bit_capable", .handler = handle_cpu64bitcapable },
 	{ .oid = HW_MACHINE, .type = CTLTYPE_STRING, .exttype = "S", .name = "machine", .handler = handle_machine },
+	// x86Sim (#144): Apple's simulator answers hw.model with the host Mac's model, and apps size a buffer from it without
+	// checking the result: with ENOENT the length stayed stack garbage, malloc failed and the app aborted
+	{ .oid = HW_MODEL, .type = CTLTYPE_STRING, .exttype = "S", .name = "model", .handler = handle_model },
+	{ .oid = _HW_PRODUCT, .type = CTLTYPE_STRING, .exttype = "S", .name = "product", .handler = handle_product },
+	{ .oid = _HW_TARGET, .type = CTLTYPE_STRING, .exttype = "S", .name = "target", .handler = handle_target },
 	{ .oid = _HW_CPUFREQUENCY, .type = CTLTYPE_INT, .exttype = "", .name = "cpufrequency", .handler = handle_cpufrequency },
 	{ .oid = _HW_CPUFAMILY, .type = CTLTYPE_INT, .exttype = "I", .name = "cpufamily", .handler = handle_cpufamily },
 	{ .oid = _HW_CPUSUBFAMILY, .type = CTLTYPE_INT, .exttype = "I", .name = "cpusubfamily", .handler = handle_cpusubfamily },
@@ -307,8 +317,29 @@ sysctl_handler(handle_cpu64bitcapable)
 
 sysctl_handler(handle_machine)
 {
-	copyout_string(X86SIM_ARM64() ? "arm64" : need_uname()->machine, (char*) old, oldlen);
-	return 0;
+	// a buffer too small for the value is ENOMEM, as on XNU (it read as success with nothing copied)
+	return copyout_string(X86SIM_ARM64() ? "arm64" : need_uname()->machine, (char*) old, oldlen);
+}
+
+// The Mac mini (M1) the runtimes are compared with, as for the CPU identity above. hw.model answers in every process,
+// as on a Mac (Rosetta processes see it too); hw.product and hw.target exist only on Apple silicon.
+sysctl_handler(handle_model)
+{
+	return copyout_string("Macmini9,1", (char*) old, oldlen);
+}
+
+sysctl_handler(handle_product)
+{
+	if (!X86SIM_ARM64())
+		return -ENOENT;
+	return copyout_string("Macmini9,1", (char*) old, oldlen);
+}
+
+sysctl_handler(handle_target)
+{
+	if (!X86SIM_ARM64())
+		return -ENOENT;
+	return copyout_string("J274AP", (char*) old, oldlen);
 }
 
 sysctl_handler(handle_cpufamily)
