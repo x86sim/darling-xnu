@@ -107,6 +107,8 @@ long sys_getsockopt(int fd, int level, int optname, void* optval, int* optlen)
 		return sockextra_get_idle(fd, optval, optlen);
 	if (level == BSD_SOL_SOCKET && optname == BSD_SO_DEFUNCTOK)
 		return int_option(1, optval, optlen); // XNU: !(so_flags & SOF_NODEFUNCT)
+	if (level == XNU_IPPROTO_IPV6 && optname == BSD_IPV6_V6ONLY && sockopt_extra_v6only_hidden(fd))
+		return int_option(0, optval, optlen); // bind.c made it IPv6-only underneath
 	if ((level == 0 && optname == BSD_IP_OUT_IF) || (level == 41 && optname == BSD_IPV6_OUT_IF))
 		return int_option(sockextra_out_ifindex(fd), optval, optlen);
 	if (level == XNU_IPPROTO_TCP && optname == BSD_TCP_NOTSENT_LOWAT) {
