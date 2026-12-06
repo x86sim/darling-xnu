@@ -28,7 +28,12 @@
 #include <darling/mldr/elfcalls/dthreads.h>
 #include <darling/emulation/common/tsd.h>
 
-#define WQ_MAX_THREADS	64
+// x86Sim: XNU's limits: at most 64 constrained threads (wq_max_constrained_threads, WORKQUEUE_MAXTHREADS / 8), and
+// 512 in all (WORKQUEUE_MAXTHREADS). Overcommit, kevent, workloop and event manager requests may start threads past
+// the constrained limit: with one limit of 64 for every thread, a serial queue's work item (an NSTask's exit) could
+// not start while 64 dispatch_apply workers waited for it (SwiftLint's workers on SourceKitten's `xcrun -find swift`)
+#define WQ_MAX_THREADS	512
+#define WQ_MAX_CONSTRAINED	64
 extern void wq_dbg_line(const char* what, long a, long b, long c); // x86Sim debug (kevent_qos.c)
 
 #define WQOPS_QUEUE_ADD 1
@@ -68,9 +73,9 @@ extern void wq_dbg_line(const char* what, long a, long b, long c); // x86Sim deb
 
 #define WORKQ_EXIT_THREAD_NKEVENT (-1)
 
-static int workq_sem = WQ_MAX_THREADS; // max 64 threads in use
+static int workq_sem = WQ_MAX_THREADS; // max 512 threads in use
 // x86Sim: constrained (not overcommit / kevent / workloop / event manager) threads in use, see wq_spawn
-static int workq_constrained_sem = WQ_MAX_THREADS;
+static int workq_constrained_sem = WQ_MAX_CONSTRAINED;
 static os_unfair_lock workq_parked_lock = OS_UNFAIR_LOCK_INIT;
 // static int workq_parked_threads = 0; // num spawned, but unused threads
 static int workq_parked[WQ_MAX_THREADS];
@@ -205,7 +210,11 @@ static void wq_cap_init(void)
 	extern bool darling_x86sim_arm64;
 	static int capped;
 	if (darling_x86sim_arm64 && !__atomic_exchange_n(&capped, 1, __ATOMIC_ACQ_REL))
-		__atomic_fetch_sub(&workq_constrained_sem, WQ_MAX_THREADS - 24, __ATOMIC_ACQ_REL);
+	{
+		__atomic_fetch_sub(&workq_constrained_sem, WQ_MAX_CONSTRAINED - 24, __ATOMIC_ACQ_REL);
+		// and 64 in all (each thread's JIT state is large): the limit they had before the 512
+		__atomic_fetch_sub(&workq_sem, WQ_MAX_THREADS - 64, __ATOMIC_ACQ_REL);
+	}
 }
 
 static int sem_trydown(int* sem)
@@ -256,7 +265,7 @@ void wq_sync_wait_end(void)
 // pool was waiting for: geod again sat with 24 workers in futex waits and Maps' main thread black for good (Speed 17
 // run fb). A worker whose run ends, and every new request, start queued ones while a constrained slot is free.
 static libsimple_lock_t wq_cpend_lock = LIBSIMPLE_LOCK_INITIALIZER;
-static int wq_cpend_flags[WQ_MAX_THREADS * 4];
+static int wq_cpend_flags[WQ_MAX_CONSTRAINED * 4];
 static int wq_cpend_n = 0;
 
 static void wq_cpend_drain(void)
