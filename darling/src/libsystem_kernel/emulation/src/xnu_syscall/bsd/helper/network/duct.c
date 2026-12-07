@@ -128,9 +128,10 @@ int sockaddr_fixup_from_bsd_fd(struct sockaddr_fixup* out, const void* bsd_socka
 
 	memcpy(out, bsd_sockaddr, bsd_sockaddr_len);
 
-	out->linux_family = sfamily_bsd_to_linux(out->bsd_family);
+	// the Linux family is an integer the kernel reads in its byte order
+	out->linux_family = linux_le16(sfamily_bsd_to_linux(out->bsd_family));
 
-	if (out->linux_family == LINUX_PF_LOCAL) {
+	if (linux_le16(out->linux_family) == LINUX_PF_LOCAL) {
 		struct vchroot_expand_args vc;
 		vc.flags = VCHROOT_FOLLOW;
 		vc.dfd = get_perthread_wd();
@@ -190,7 +191,7 @@ int sockaddr_fixup_from_linux(struct sockaddr_fixup* out, const void* linux_sock
 	memcpy(&tmp, linux_sockaddr, n);
 	ret = linux_sockaddr_len;
 
-	tmp.sa.bsd_family = sfamily_linux_to_bsd(tmp.sa.linux_family);
+	tmp.sa.bsd_family = sfamily_linux_to_bsd(linux_le16(tmp.sa.linux_family));
 
 	if (tmp.sa.bsd_family == PF_LOCAL) {
 		int plen = n - (int)(sizeof(tmp.sa) - sizeof(tmp.sa.sun_path));
