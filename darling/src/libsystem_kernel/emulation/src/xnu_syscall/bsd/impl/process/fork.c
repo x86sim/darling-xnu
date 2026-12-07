@@ -20,6 +20,7 @@
 #include <darling/emulation/xnu_syscall/bsd/helper/misc/nofile_limit.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/bpf/bpf_device.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/aio/aio.h>
+#include <darling/emulation/xnu_syscall/bsd/impl/misc/os_fault_with_payload.h>
 #include <darling/emulation/common/tsd.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/bsdthread/bsdthread_register.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/bsdthread/workq_kernreturn.h>
@@ -97,8 +98,13 @@ long sys_fork(void)
 		psynch_inproc_postfork_child(&psynch_sigmask);
 		mach_sq_postfork_child();
 
-		// x86Sim (2026-11-13): mldr's locks first (elfcalls.h postfork_child): the guard table below closes the
-		// parent's descriptors through mldr's socket bitmap, whose lock another thread may have held at the fork
+		/* release the maximum-protection table lock if another, now-gone
+		 * thread held it when we forked (see mman.c). */
+		extern void __darling_maxprot_after_fork(void);
+		__darling_maxprot_after_fork();
+
+		// Reset mldr's locks before the guard table closes the parent's descriptors through
+		// its socket bitmap (the raw syscall path does not run the host's atfork handlers).
 		__darling_elf_postfork_child();
 		kqueue_child_reset_all();
 
@@ -119,6 +125,7 @@ long sys_fork(void)
 
 		/* The child inherits no asynchronous I/O requests. */
 		aio_postfork_child();
+		os_fault_with_payload_postfork_child();
 
 		// create a new dserver RPC socket
 		__dserver_per_thread_socket_refresh();
@@ -159,5 +166,10 @@ long sys_fork(void)
 			;
 	}
 
+#if defined(__ppc__)
+	// the ppc ___fork and ___vfork stubs tell the child by r4: 1 in the child, 0 in the parent
+	int in_child = ret == 0;
+	__asm__ __volatile__("lwz r4, %0" :: "m"(in_child) : "r4");
+#endif
 	return ret;
 }

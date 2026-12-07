@@ -115,6 +115,16 @@ ___gettimeofday:
     SYSCALL_NONAME(gettimeofday, 3, cerror_nocancel)
     ret
 
+#elif defined(__ppc__)
+
+__SYSCALL(___gettimeofday_with_mach, gettimeofday, 3)
+
+/* zero out the third argument (the mach time), as the other architectures do */
+MI_ENTRY_POINT(___gettimeofday)
+	li	r5, 0
+	UNIX_SYSCALL_NONAME(gettimeofday, 3, cerror)
+	blr
+
 #else
 #error Unsupported architecture
 #endif

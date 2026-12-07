@@ -15,11 +15,14 @@
 
 #include <darling/emulation/common/base.h>
 #include <darling/emulation/xnu_syscall/mach/impl/mach_traps.h>
+#include <darling/emulation/xnu_syscall/bsd/impl/mman/mman.h>
 #include <darling/emulation/linux_premigration/ext/mremap.h>
 #include <darling/emulation/common/simple.h>
 #include <darling/emulation/conversion/duct_errno.h>
 #include <darling/emulation/conversion/mman/duct_mman.h>
 #include <darling/emulation/xnu_syscall/mach/impl/mach_sq.h>
+#include <darling/emulation/xnu_syscall/mach/impl/mach_time.h>
+#include <darling/emulation/xnu_syscall/mach/impl/mach_msg_order.h>
 
 #include <darlingserver/rpc.h>
 #include <darlingserver/rpc-supplement.h>
@@ -68,10 +71,10 @@ mach_msg_return_t mach_msg_trap_impl(
 			msg, 0);
 }
 
-// x86Sim: out-of-line memory a sender deallocates (MIG's [dealloc] data: SCDynamicStore's keys and values, ...) is
-// freed here, not by darlingserver: removing it from the server side is a server-to-client call into this thread (an
-// munmap) per buffer, one more round trip for each such message (SCDynamicStoreCopyValue: 284 instead of 41 us for
-// a bare round trip). See DSERVER_MACH_SEND_CLIENT_FREES_OOL in darlingserver's rpc-supplement.h.
+// Out-of-line memory a sender deallocates (MIG's [dealloc] data) is freed here, not by darlingserver: removing it
+// from the server side is a server-to-client call into this thread (an munmap) per buffer, one more round trip for
+// each such message. See DSERVER_MACH_SEND_CLIENT_FREES_OOL in darlingserver's rpc-supplement.h.
+// Test: darling/tests/mach-msg-ool-dealloc.c
 #define OOL_FREE_MAX 16
 struct ool_free_range { uint64_t start, end; };
 
@@ -142,14 +145,36 @@ retry:
 		struct ool_free_range ool[OOL_FREE_MAX];
 		int nool = (option & MACH_SEND_MSG) ? ool_free_collect(msg, send_size, ool) : 0;
 
+#ifdef LINUX_ABI_GUEST_BIG_ENDIAN
+		if (option & MACH_SEND_MSG)
+			mach_msg_order_send(msg, send_size);
+#endif
+
 		code = dserver_rpc_mach_msg_overwrite(msg, nool > 0 ? (option | DSERVER_MACH_SEND_CLIENT_FREES_OOL) : option,
 			send_size, rcv_size, rcv_name, timeout, notify, rcv_msg);
+
+#ifdef LINUX_ABI_GUEST_BIG_ENDIAN
+		// what is in the buffers now: the message sent, unless a message (or with MACH_RCV_LARGE, the header of one
+		// too large) was received into the same buffer
+		{
+			mach_msg_header_t* const rcv_buffer = rcv_msg ? rcv_msg : msg;
+			const mach_msg_return_t mr = (code >= 0) ? (code & ~DSERVER_MACH_MSG_OOL_COPIED_IN) : MACH_MSG_SUCCESS;
+			const bool received = (option & MACH_RCV_MSG) && code >= 0 && mr == MACH_MSG_SUCCESS;
+			const bool too_large = (option & MACH_RCV_MSG) && (option & MACH_RCV_LARGE) && code >= 0 && mr == MACH_RCV_TOO_LARGE;
+			if ((option & MACH_SEND_MSG) && !((received || too_large) && rcv_buffer == msg))
+				mach_msg_order_unsend(msg, send_size);
+			if (received)
+				mach_msg_order_received(rcv_buffer, rcv_size);
+			else if (too_large)
+				mach_msg_order_header(rcv_buffer);
+		}
+#endif
 
 		// copied in (a send's restart only comes after its copyin): XNU has removed the memory by now
 		if (nool > 0 && ((code >= 0 && (code & DSERVER_MACH_MSG_OOL_COPIED_IN)) || code == -DSERVER_RPC_RESTART))
 		{
 			for (int i = 0; i < nool; i++)
-				LINUX_SYSCALL2(__NR_munmap, ool[i].start, ool[i].end - ool[i].start);
+				sys_munmap((void*) (uintptr_t) ool[i].start, ool[i].end - ool[i].start);
 		}
 		if (nool > 0 && code >= 0)
 			code &= ~DSERVER_MACH_MSG_OOL_COPIED_IN;
@@ -225,22 +250,21 @@ kern_return_t semaphore_signal_thread_trap_impl(
 	return KERN_FAILURE;
 }
 
-extern uint64_t mach_absolute_time(void);
-
 #define SEMAPHORE_NSEC_PER_SEC 1000000000ull
 
 // The four semaphore wait traps share this. The server answers -DSERVER_RPC_RESTART when one of Darling's own
 // interrupts of the thread (a suspension, or a call the server makes the thread perform) ended the wait;
 // in XNU, these don't end the wait, so wait again. The semaphore of a *_signal variant has been signaled by
-// then, so only the wait is made again, and a timed wait keeps its original deadline (mach_absolute_time()
-// counts nanoseconds in Darling). Test: tests/mach-semaphore-thread-suspend.c in the main tree.
+// then, so only the wait is made again, and a timed wait keeps its original deadline (darling_monotonic_ns()
+// counts nanoseconds, which mach_absolute_time() does not on arm64).
+// Test: tests/mach-semaphore-thread-suspend.c in the main tree.
 static kern_return_t semaphore_wait_common(const char* name, mach_port_name_t wait_name, mach_port_name_t signal_name,
 		bool timed, unsigned int sec, clock_res_t nsec)
 {
 	uint64_t deadline = 0;
 
 	if (timed) {
-		deadline = mach_absolute_time() + (uint64_t)sec * SEMAPHORE_NSEC_PER_SEC + (uint32_t)nsec;
+		deadline = darling_monotonic_ns() + (uint64_t)sec * SEMAPHORE_NSEC_PER_SEC + (uint32_t)nsec;
 	}
 
 	for (;;) {
@@ -259,7 +283,7 @@ static kern_return_t semaphore_wait_common(const char* name, mach_port_name_t wa
 		if (code == -DSERVER_RPC_RESTART) {
 			signal_name = MACH_PORT_NULL;
 			if (timed) {
-				uint64_t now = mach_absolute_time();
+				uint64_t now = darling_monotonic_ns();
 				if (now >= deadline) {
 					return KERN_OPERATION_TIMED_OUT;
 				}
@@ -559,6 +583,46 @@ kern_return_t _kernelrpc_mach_vm_protect_trap_impl(
 	if (target != 0 && target != mach_task_self())
 		return MACH_SEND_INVALID_DEST;
 
+	/* XNU vm_map_protect semantics for the maximum protection
+	 * (see mman.c). set_maximum used to be ignored: the requested value was
+	 * applied as the current protection and no maximum was kept. */
+	// Off unless DARLING_ENFORCE_MAX_PROTECTION is set (see mman.c): then behave as before the table existed.
+	const bool enforce = __darling_maxprot_enabled() != 0;
+	if (enforce && set_maximum) {
+		// VM_PROT_COPY is ignored when setting the maximum, and bits that are no protection are
+		// refused (observed on macOS 26.7.3 and 10.14.4).
+		if (new_protection & ~(VM_PROT_ALL | VM_PROT_COPY))
+			return KERN_INVALID_ARGUMENT;
+		if (size == 0)
+			return KERN_SUCCESS;
+		if (__darling_maxprot_lower(address, size, new_protection & VM_PROT_ALL) != 0)
+			return KERN_PROTECTION_FAILURE;
+		/* the current protection is lowered to fit the new maximum */
+		__darling_maxprot_clamp_current(address, size, new_protection & VM_PROT_ALL);
+		return KERN_SUCCESS;
+	}
+
+	/* VM_PROT_COPY asks for a private copy, so the range's maximum becomes
+	 * everything again and the new protection may exceed the old maximum. The
+	 * cap is dropped before the change (mprotect itself enforces the cap), but
+	 * saved first and restored if the change fails, so a failed request keeps
+	 * its cap. A plain request must stay within the maximum.
+	 * (This does not make the mapping copy-on-write the way XNU does; without
+	 * that, VM_PROT_COPY on a read-only shared mapping still differs.) */
+	bool copy = enforce && (new_protection & VM_PROT_COPY) != 0;
+	struct dc_maxprot_save saved_entries[8];
+	int saved_count = 0; /* >=0: entries in saved_entries; -1: too many, use saved_max */
+	int saved_max = 0;
+	if (copy) {
+		saved_count = __darling_maxprot_save(address, size, saved_entries,
+		    (int)(sizeof(saved_entries) / sizeof(saved_entries[0])));
+		if (saved_count < 0)
+			saved_max = __darling_maxprot_get(address, size); /* >8 caps: fall back to the intersection */
+		__darling_maxprot_forget(address, size);
+	} else if (enforce && !__darling_maxprot_allows(address, size, new_protection & VM_PROT_ALL)) {
+		return KERN_PROTECTION_FAILURE;
+	}
+
 	if (new_protection & VM_PROT_READ)
 		prot |= PROT_READ;
 	if (new_protection & VM_PROT_WRITE)
@@ -569,7 +633,8 @@ kern_return_t _kernelrpc_mach_vm_protect_trap_impl(
 	// x86Sim (Align 1): XNU's vm_map_protect works on the whole pages the range touches and, with set_maximum, sets
 	// the maximum protection and lowers the current one to it (current &= new max): it never grants a right.
 	// set_maximum was ignored, so vm_protect(..., TRUE, VM_PROT_ALL) made read-only or guard pages writable.
-	// Linux has no maximum protection: each mapping in the range keeps (its protection & new_protection).
+	// Without the maximum-protection table (DARLING_ENFORCE_MAX_PROTECTION unset, handled above when set), Linux has
+	// no maximum protection: each mapping in the range keeps (its protection & new_protection).
 	{
 		unsigned long start = (unsigned long)address & ~4095UL;
 		unsigned long end = ((unsigned long)address + size + 4095UL) & ~4095UL;
@@ -581,8 +646,17 @@ kern_return_t _kernelrpc_mach_vm_protect_trap_impl(
 			return x86sim_protect_max(start, end, prot);
 		ret = mprotect((void*)start, end - start, prot);
 	}
-	if (ret == -1)
+	if (ret == -1) {
+		if (copy) {
+			/* restore each subrange's original cap, so a failed COPY leaves
+			 * the table exactly as it was */
+			if (saved_count >= 0)
+				__darling_maxprot_load(saved_entries, saved_count);
+			else
+				__darling_maxprot_record(address, size, saved_max);
+		}
 		return KERN_INVALID_ADDRESS; // XNU: an unmapped page in the range
+	}
 
 	return KERN_SUCCESS;
 }
@@ -1197,7 +1271,7 @@ kern_return_t mk_timer_destroy_impl(mach_port_name_t name)
 
 kern_return_t mk_timer_arm_impl(mach_port_name_t name, uint64_t expire_time)
 {
-	int code = dserver_rpc_mk_timer_arm(name, expire_time);
+	int code = dserver_rpc_mk_timer_arm(name, darling_mach_to_ns(expire_time));
 
 	if (code < 0) {
 		__simple_printf("mk_timer_arm failed (internally): %d\n", code);
@@ -1222,6 +1296,9 @@ kern_return_t mk_timer_arm_leeway_impl(mach_port_name_t name, uint64_t mk_timer_
 kern_return_t mk_timer_cancel_impl(mach_port_name_t name, uint64_t *result_time)
 {
 	int code = dserver_rpc_mk_timer_cancel(name, result_time);
+
+	if (code == KERN_SUCCESS && result_time != NULL)
+		*result_time = darling_ns_to_mach(*result_time);
 
 	if (code < 0) {
 		__simple_printf("mk_timer_cancel failed (internally): %d\n", code);

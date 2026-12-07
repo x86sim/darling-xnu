@@ -111,10 +111,9 @@ int _sysctl_proc(int what, int flag, struct kinfo_proc* out, unsigned long* bufl
 			nproc++;
 	}
 
-	// x86Sim: KERN_PROC_PID names one process, so only its /proc entry is read. Listing every process and keeping
-	// the one asked for cost two darlingserver calls and three file reads per process: 1.7-2.6 ms with ~80
-	// processes, where Apple's simulator takes 79 us. UIKit asks (_UIKitProcessIsBeingDebugged) each time a layout
-	// breaks a constraint, which the keyboard's keyplane change does on every key that flips the shift state.
+	// KERN_PROC_PID names one process, so only its /proc entry is read. Listing every process and keeping the one
+	// asked for cost darlingserver calls and file reads for every process (milliseconds per query), and debugger
+	// checks (P_TRACED of the caller itself) make this query often.
 	if (what == KERN_PROC_PID)
 	{
 		if (flag > 0)
@@ -189,8 +188,7 @@ int _sysctl_proc(int what, int flag, struct kinfo_proc* out, unsigned long* bufl
 			// Avoid loading process info unless really needed
 			if (what != KERN_PROC_ALL || *buflen > 0)
 			{
-				// x86Sim: load_proc asks darlingserver whether the pid is one of its processes; asking here too
-				// doubled the calls
+				// load_proc asks darlingserver whether the pid is one of its processes
 				cur = load_proc(dent->d_name, what, flag);
 
 				if (cur != NULL)
@@ -218,10 +216,20 @@ int _sysctl_proc(int what, int flag, struct kinfo_proc* out, unsigned long* bufl
 	}
 
 done:
-	if (out == NULL || *buflen < nproc*sizeof(struct kinfo_proc))
+	if (out == NULL)
+	{
+		// XNU's size probe has KERN_PROCSLOP (5 * sizeof(struct kinfo_proc)) of headroom for every KERN_PROC query,
+		// so a process created between a caller's size probe and its fetch does not make the fetch fail.
+		// Evidence: black-box observation on macOS 26.7.3 and 10.14.4 (a probe for one process is 6 structures).
+		// Test: darling/tests/sysctl-kern-proc-slop.c
+		const unsigned long slop = 5;
+		*buflen = (unsigned long)(nproc + slop) * sizeof(struct kinfo_proc);
+		ret = 0;
+	}
+	else if (*buflen < nproc*sizeof(struct kinfo_proc))
 	{
 		*buflen = nproc*sizeof(struct kinfo_proc);
-		ret = out ? -ENOMEM : 0;
+		ret = -ENOMEM;
 	}
 	else
 	{
@@ -397,10 +405,27 @@ void skip_stat_elems(char** buf, int count)
 		next_stat_elem(buf);
 }
 
+void darling_process_uidgid(int pid, int* uid, int* gid)
+{
+	int32_t target_uid = 0, target_gid = 0;
+
+	// Read-only: the credentials the target's audit token carries. Ids are unsigned, so a
+	// negative value is a real id (nobody is -2): only the reply code says whether they are valid.
+	// An unknown or dead target falls back to our own credentials.
+	if (dserver_rpc_process_uidgid(pid, &target_uid, &target_gid) == 0)
+	{
+		*uid = target_uid;
+		*gid = target_gid;
+		return;
+	}
+
+	*uid = sys_getuid();
+	*gid = sys_getgid();
+}
+
 bool proc_start_time(uint64_t starttime, uint64_t* sec, uint64_t* usec)
 {
-	// x86Sim: the host's boot time does not change: /proc/stat is read once per process, not once per process
-	// listed (it was the most-opened file of an app typing into a text field, ~75 opens per key)
+	// The host's boot time does not change: /proc/stat is read once per process, not once per process listed
 	static uint64_t btime, ticks_per_sec;
 
 	if (__atomic_load_n(&btime, __ATOMIC_ACQUIRE) == 0)
@@ -447,7 +472,7 @@ static struct kinfo_proc_chain* load_proc(const char* name, int what, int flag)
 	char *statptr;
 	const char* elem;
 	struct kinfo_proc_chain* kinfo;
-	static int uid = -1, gid = -1;
+	int uid, gid;
 
 	__simple_sprintf(path, "/proc/%s/stat", name);
 
@@ -539,12 +564,8 @@ static struct kinfo_proc_chain* load_proc(const char* name, int what, int flag)
 		kinfo->kinfo.kp_proc.p_starttime.tv_usec = start_usec;
 	}
 
-	// In the container, everything is owned by us
-	if (uid == -1 || gid == -1)
-	{
-		uid = sys_getuid();
-		gid = sys_getgid();
-	}
+	// The process's own guest credentials, not always the container's.
+	darling_process_uidgid(__simple_atoi(name, NULL), &uid, &gid);
 
 	kinfo->kinfo.kp_eproc.e_pcred.p_ruid = uid;
 	kinfo->kinfo.kp_eproc.e_pcred.p_svuid = uid;

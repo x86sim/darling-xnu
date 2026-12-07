@@ -8,6 +8,7 @@
 #include <darling/emulation/conversion/duct_errno.h>
 #include <darling/emulation/conversion/network/duct.h>
 #include <darling/emulation/conversion/network/getsockopt.h>
+#include <darling/emulation/xnu_syscall/bsd/impl/network/setsockopt.h>
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/network/duct.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/network/sockopt_extra.h>
@@ -24,7 +25,7 @@ extern char *strncpy(char *dest, const char *src, __SIZE_TYPE__ n);
 static long linux_bind(int fd, const void* addr, int len)
 {
 #ifdef __NR_socketcall
-	return LINUX_SYSCALL(__NR_socketcall, LINUX_SYS_BIND, ((long[6]) { fd, addr, len }));
+	return LINUX_SOCKETCALL(LINUX_SYS_BIND, fd, addr, len);
 #else
 	return LINUX_SYSCALL(__NR_bind, fd, addr, len);
 #endif
@@ -32,23 +33,34 @@ static long linux_bind(int fd, const void* addr, int len)
 
 static long linux_v6only(int fd, int set, int* value)
 {
-	unsigned int len = sizeof(*value);
+	unsigned int len = linux_le32(sizeof(*value));
+	int linux_value = linux_le32(set ? *value : 0);
+	long ret;
 #ifdef __NR_socketcall
-	return LINUX_SYSCALL(__NR_socketcall, set ? LINUX_SYS_SETSOCKOPT : LINUX_SYS_GETSOCKOPT,
-		((long[6]) { fd, 41 /* IPPROTO_IPV6 */, LINUX_IPV6_V6ONLY, value, set ? len : (long) &len }));
+	if (set)
+		ret = LINUX_SOCKETCALL(LINUX_SYS_SETSOCKOPT, fd, 41 /* IPPROTO_IPV6 */, LINUX_IPV6_V6ONLY, &linux_value, sizeof(*value));
+	else
+		ret = LINUX_SOCKETCALL(LINUX_SYS_GETSOCKOPT, fd, 41 /* IPPROTO_IPV6 */, LINUX_IPV6_V6ONLY, &linux_value, &len);
 #else
 	if (set)
-		return LINUX_SYSCALL(__NR_setsockopt, fd, 41 /* IPPROTO_IPV6 */, LINUX_IPV6_V6ONLY, value, len);
-	return LINUX_SYSCALL(__NR_getsockopt, fd, 41 /* IPPROTO_IPV6 */, LINUX_IPV6_V6ONLY, value, &len);
+		ret = LINUX_SYSCALL(__NR_setsockopt, fd, 41 /* IPPROTO_IPV6 */, LINUX_IPV6_V6ONLY, &linux_value, sizeof(*value));
+	else
+		ret = LINUX_SYSCALL(__NR_getsockopt, fd, 41 /* IPPROTO_IPV6 */, LINUX_IPV6_V6ONLY, &linux_value, &len);
 #endif
+	if (!set && ret >= 0)
+		*value = linux_le32(linux_value);
+	return ret;
 }
 
-// x86Sim (issue #165): an IPv6 wildcard socket left at IPV6_V6ONLY=0 takes the IPv4 port too on Linux, so [::]:P
-// after 0.0.0.0:P (or 127.0.0.1:P) is EADDRINUSE. Darwin keeps them apart: the IPv4 socket gets IPv4, [::] gets IPv6
-// (GCDAsyncSocket's acceptOnPort: binds in that order and gives up on any error). So when such a bind clashes, bind
+// An IPv6 wildcard socket left at IPV6_V6ONLY=0 takes the IPv4 port too on Linux, so [::]:P after 0.0.0.0:P is
+// EADDRINUSE. Darwin keeps the two apart (observed on macOS 26.7.3 and 10.14.4): the IPv4 socket gets IPv4 and
+// [::] gets IPv6, and getsockopt(IPV6_V6ONLY) of the IPv6 socket still answers 0. So when such a bind clashes, bind
 // it again IPv6-only; a real IPv6 clash fails that too and keeps EADDRINUSE. A [::] bound alone stays dual-stack.
-// getsockopt(IPV6_V6ONLY) keeps saying 0 (sockopt_extra.c). Not as Darwin: [::] gets no IPv4 once the IPv4 socket
-// closes (Darwin then hands it IPv4 connections); Linux can't make a bound socket dual-stack again.
+// getsockopt(IPV6_V6ONLY) keeps saying 0 (sockopt_extra.c). Differences from Darwin: [::] gets no IPv4 once the IPv4
+// socket closes (Darwin then hands it IPv4 connections; Linux cannot make a bound socket dual-stack again), and
+// [::]:P after a socket bound to 127.0.0.1:P succeeds here but is EADDRINUSE on Darwin (the clash cannot be told
+// from the one with 0.0.0.0, and permissive is the safer answer).
+// Test: darling/tests/bind-ipv6-wildcard-after-ipv4.c
 static int v6_wildcard(const struct sockaddr_fixup* a, int len)
 {
 	const unsigned char* b = (const unsigned char*) a;

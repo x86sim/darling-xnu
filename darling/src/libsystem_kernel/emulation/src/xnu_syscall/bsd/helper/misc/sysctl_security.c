@@ -1,4 +1,4 @@
-// x86Sim: the "security" sysctl node (XNU's MAC framework, security/mac_*.c and the Sandbox kext).
+// The "security" sysctl node (XNU's MAC framework and the Sandbox kext).
 #include <darling/emulation/xnu_syscall/bsd/helper/misc/sysctl_security.h>
 
 #include <sys/errno.h>
@@ -35,32 +35,27 @@ const struct known_sysctl sysctls_security[] = {
 	{ .oid = -1 },
 };
 
-// security.mac.sandbox.sentinel: the Sandbox kext's per-boot name tag (".sb-" and 8 hex digits, e.g. ".sb-f8d4cc27"),
-// the same for every process until the next boot. libsystem_sandbox's _amkrtemp() makes its temp file names from it
-// and returns NULL without it: MediaToolbox's remaker (AVAssetWriter with performsMultiPassEncodingIfSupported) then
-// failed startWriting with -12148 "Cannot create file". Ours: a hash of Linux's boot_id.
+// security.mac.sandbox.sentinel: the per-boot name tag of the Sandbox kext (".sb-" and 8 hex digits, e.g. ".sb-f8d4cc27"),
+// the same for every process until the next boot. libsystem_sandbox builds its temporary file names from it and
+// has none to offer without it. Ours is a hash of Linux's boot_id. The format and the stable value were observed on
+// macOS 26.7.3 (sysctl security.mac.sandbox.sentinel). Test: darling/tests/sysctl-sandbox-sentinel.c
 static sysctl_handler(handle_sandbox_sentinel)
 {
-	static char sentinel[16];
-	if (!sentinel[0])
+	// Computed at every call, so that no thread can see a half-written cache.
+	char sentinel[16] = ".sb-";
+	char buf[40] = {0};
+	int n = 0;
+	int fd = sys_open("/proc/sys/kernel/random/boot_id", BSD_O_RDONLY, 0);
+	if (fd >= 0)
 	{
-		char buf[40] = {0};
-		int n = 0;
-		int fd = sys_open("/proc/sys/kernel/random/boot_id", BSD_O_RDONLY, 0);
-		if (fd >= 0)
-		{
-			n = sys_read(fd, buf, 36);
-			close_internal(fd);
-		}
-		unsigned int h = 2166136261u;  // FNV-1a
-		for (int i = 0; i < n; i++)
-			h = (h ^ (unsigned char) buf[i]) * 16777619u;
-		char s[16] = ".sb-";
-		for (int i = 0; i < 8; i++)
-			s[4 + i] = "0123456789abcdef"[(h >> (28 - 4 * i)) & 0xf];
-		s[12] = 0;
-		for (int i = 0; i <= 12; i++)
-			sentinel[i] = s[i];
+		n = sys_read(fd, buf, 36);
+		close_internal(fd);
 	}
+	unsigned int h = 2166136261u;  // FNV-1a
+	for (int i = 0; i < n; i++)
+		h = (h ^ (unsigned char) buf[i]) * 16777619u;
+	for (int i = 0; i < 8; i++)
+		sentinel[4 + i] = "0123456789abcdef"[(h >> (28 - 4 * i)) & 0xf];
+	sentinel[12] = 0;
 	return copyout_string(sentinel, (char*) old, oldlen);
 }

@@ -56,6 +56,7 @@
 #include <darling/emulation/xnu_syscall/bsd/impl/misc/iopolicysys.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/misc/kdebug_trace.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/misc/mac_syscall.h>
+#include <darling/emulation/xnu_syscall/bsd/impl/misc/os_fault_with_payload.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/misc/proc_info.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/misc/ptrace.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/misc/reboot.h>
@@ -64,6 +65,7 @@
 #include <darling/emulation/xnu_syscall/bsd/impl/misc/shared_region_check_np.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/misc/syscall.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/misc/sysctl.h>
+#include <darling/emulation/xnu_syscall/bsd/impl/misc/thread_selfcounts.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/misc/thread_selfid.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/misc/thread_selfcounts.h> // x86Sim
 #include <darling/emulation/xnu_syscall/bsd/impl/misc/thread_selfusage.h>
@@ -362,6 +364,7 @@ void* __bsd_syscall_table[BSD_SYSCALL_TABLE_SIZE] = {
 	[182] = sys_setegid,
 	[183] = sys_seteuid,
 	[184] = sys_sigreturn,
+	[186] = sys_thread_selfcounts,
 	[187] = sys_fdatasync,
 	[188] = sys_stat,
 	[189] = sys_fstat,
@@ -573,6 +576,7 @@ void* __bsd_syscall_table[BSD_SYSCALL_TABLE_SIZE] = {
 	[599] = sys_x86sim_memfd_for_region, // x86Sim: Darling-private (spike3/metal)
 	[527] = sys_ntp_adjtime,
 	[528] = sys_ntp_gettime,
+	[529] = sys_os_fault_with_payload,
   [538] = sys_task_inspect_for_pid,
 	[539] = sys_task_read_for_pid,
 	[540] = sys_preadv,

@@ -35,6 +35,7 @@
 #include <darling/emulation/linux_premigration/elfcalls_wrapper.h>
 #include <darling/emulation/linux_premigration/vchroot_expand.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/misc/sysctl_proc.h>
+#include <darling/emulation/xnu_syscall/mach/impl/mach_time.h>
 #include <darling/emulation/linux_premigration/elfcalls_wrapper.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/misc/readline.h>
 
@@ -56,6 +57,7 @@ static long _proc_pidinfo(int32_t pid, uint32_t flavor, uint64_t arg, void* buff
 long x86sim_dirtycontrol(int32_t pid, uint32_t flavor, uint64_t arg, void* buffer, int32_t bufsize); // x86Sim
 static long _proc_pidfdinfo(int32_t pid, uint32_t flavor, int fd, void* buffer, int32_t bufsize);
 static long _proc_pidinfo_listfds(int32_t pid, void* buffer, int32_t bufsize);
+static long _proc_pidinfo_vnodepathinfo(int32_t pid, void* buffer, int32_t bufsize);
 
 extern __SIZE_TYPE__ strlen(const char *s);
 extern void *memset(void *s, int c, __SIZE_TYPE__ n);
@@ -297,7 +299,7 @@ static bool parse_smaps_firstline(
 	uint64_t* vst_ino,
 	char* vip_path
 );
-static long _proc_pidinfo_regionpathinfo(int32_t pid, uint64_t arg, void* buffer, int32_t bufsize);
+static long _proc_pidinfo_regionpathinfo(int32_t pid, uint64_t arg, void* buffer, int32_t bufsize, bool only_vnodes);
 static long _proc_pidinfo_shortbsdinfo(int32_t pid, void* buffer, int32_t bufsize);
 static long _proc_pidonfo_uniqinfo(int32_t pid, void* buffer, int32_t bufsize);
 static long _proc_pidinfo_tbsdinfo(int32_t pid, void* buffer, int32_t bufsize);
@@ -319,7 +321,12 @@ long _proc_pidinfo(int32_t pid, uint32_t flavor, uint64_t arg, void* buffer, int
 		// Usage example: https://github.com/fhunleth/android_external_lsof/blob/master/dialects/darwin/libproc/dproc.c
 		case PROC_PIDREGIONPATHINFO:
 		{
-			return _proc_pidinfo_regionpathinfo(pid, arg, buffer, bufsize);
+			return _proc_pidinfo_regionpathinfo(pid, arg, buffer, bufsize, false);
+		}
+		case PROC_PIDREGIONPATHINFO2:
+		{
+			// Darwin's ...INFO2 answers only regions backed by a vnode.
+			return _proc_pidinfo_regionpathinfo(pid, arg, buffer, bufsize, true);
 		}
 		case PROC_PIDT_SHORTBSDINFO:
 		{
@@ -393,6 +400,10 @@ long _proc_pidinfo(int32_t pid, uint32_t flavor, uint64_t arg, void* buffer, int
 		{
 			// Linux has no fileports, so the list is always empty.
 			return 0;
+		}
+		case PROC_PIDVNODEPATHINFO:
+		{
+			return _proc_pidinfo_vnodepathinfo(pid, buffer, bufsize);
 		}
 		default:
 		{
@@ -770,8 +781,7 @@ static long _proc_pidinfo_shortbsdinfo(int32_t pid, void* buffer, int32_t bufsiz
 	char path[64], stat[1024];
 	char *statptr;
 	const char* elem;
-	static int uid = -1;
-	static int gid = -1;
+	int uid, gid;
 
 	struct proc_bsdshortinfo* info = (struct proc_bsdshortinfo*) buffer;
 	if (bufsize < sizeof(*info))
@@ -824,11 +834,7 @@ static long _proc_pidinfo_shortbsdinfo(int32_t pid, void* buffer, int32_t bufsiz
 	READELEM();
 	info->pbsi_pgid = __simple_atoi(elem, NULL);
 
-	if (uid == -1)
-	{
-		uid = sys_getuid();
-		gid = sys_getgid();
-	}
+	darling_process_uidgid(pid, &uid, &gid);
 	info->pbsi_uid = info->pbsi_ruid = info->pbsi_svuid = uid;
 	info->pbsi_gid = info->pbsi_rgid = info->pbsi_svgid = gid;
 
@@ -837,10 +843,9 @@ static long _proc_pidinfo_shortbsdinfo(int32_t pid, void* buffer, int32_t bufsiz
 	if (dserver_rpc_task_is_64_bit(pid, &is_64_bit) < 0) {
 		is_64_bit = false;
 	}
-	// x86Sim: PROC_FLAG_LP64 (0x10), as XNU's proc_info.c sets it; P_LP64 (0x4) is the kernel's p_flag bit and here read as
-	// PROC_FLAG_INEXIT. logd marks a process without it as 32-bit in the tracev3 catalog, and LoggingSupport's decoder then
-	// takes long as 4 bytes: a %ld argument (8 bytes) decodes as undefined (OSLogStore components, x86sim sdkcov
-	// func:OSLog.p27ui-log-store)
+	// <sys/proc_info.h>: pbsi_flags carries PROC_FLAG_* values, and PROC_FLAG_LP64 (0x10) marks a 64-bit process.
+	// P_LP64 (0x4) is a kernel p_flag bit, which a reader of pbsi_flags takes for PROC_FLAG_INEXIT.
+	// Test: darling/tests/proc-info-lp64.c
 	if (is_64_bit)
 		info->pbsi_flags |= PROC_FLAG_LP64;
 
@@ -862,7 +867,7 @@ static long _proc_pidinfo_regionpath_setup(int32_t pid, struct rdline_buffer* bu
 	return fd;
 };
 
-static long _proc_pidinfo_regionpathinfo(int32_t pid, uint64_t arg, void* buffer, int32_t bufsize)
+static long _proc_pidinfo_regionpathinfo(int32_t pid, uint64_t arg, void* buffer, int32_t bufsize, bool only_vnodes)
 {
 	struct rdline_buffer buf;
 	int fd;
@@ -897,7 +902,14 @@ static long _proc_pidinfo_regionpathinfo(int32_t pid, uint64_t arg, void* buffer
 				my_rpi.prp_vip.vip_path
 			))
 			{
-				if (arg >= my_rpi.prp_prinfo.pri_address && arg < (my_rpi.prp_prinfo.pri_address + my_rpi.prp_prinfo.pri_size))
+				if (only_vnodes)
+				{
+					// PROC_PIDREGIONPATHINFO2 answers the first region backed by a vnode (one that has
+					// a path) that ends above the address: the one containing it, or else the next one.
+					if (arg < (my_rpi.prp_prinfo.pri_address + my_rpi.prp_prinfo.pri_size) && my_rpi.prp_vip.vip_path[0] == '/')
+						foundRegion = true;
+				}
+				else if (arg >= my_rpi.prp_prinfo.pri_address && arg < (my_rpi.prp_prinfo.pri_address + my_rpi.prp_prinfo.pri_size))
 				{
 					foundRegion = true;
 				}
@@ -915,8 +927,16 @@ static long _proc_pidinfo_regionpathinfo(int32_t pid, uint64_t arg, void* buffer
 		// TODO: Provide information in struct vinfo_stat
 	}
 
+	if (!foundRegion && only_vnodes)
+	{
+		// Darwin answers EINVAL when no vnode-backed region ends above the address
+		// (observed on macOS 26.7.3 and 10.14.4); PROC_PIDREGIONPATHINFO keeps ESRCH.
+		return -EINVAL;
+	}
+
 	memcpy(buffer, &my_rpi, sizeof(my_rpi));
-	return foundRegion ? sizeof(struct proc_regionwithpathinfo) : -ESRCH; // x86Sim: XNU returns the structure size
+	// proc_pidinfo returns the number of bytes it filled in
+	return foundRegion ? (long) sizeof(my_rpi) : -ESRCH;
 }
 
 static long _proc_pidinfo_regionpath(int32_t pid, uint64_t arg, void* buffer, int32_t buffer_size) {
@@ -2009,4 +2029,87 @@ static long _proc_pidinfo_listthreads(int32_t pid, void* buffer, int32_t bufsize
 bail:
 	close_internal(fd);
 	return count * sizeof(uint64_t);
+}
+
+// PROC_PIDVNODEPATHINFO: the current and root directories of a process (upstream's)
+static long _proc_pidinfo_vnodepathinfo(int32_t pid, void* buffer, int32_t bufsize)
+{
+	if (!buffer)
+		return -EFAULT;
+	if (bufsize < sizeof(struct proc_vnodepathinfo))
+		return -ENOSPC;
+
+	struct proc_vnodepathinfo* info = (struct proc_vnodepathinfo*) buffer;
+	memset(info, 0, sizeof(*info));
+
+	if (pid <= 0)
+		pid = sys_getpid();
+
+	char linkpath[64];
+	char target[4096];
+	int ret;
+
+	// 1. CWD
+	__simple_sprintf(linkpath, "/proc/%d/cwd", pid);
+	ret = sys_readlink(linkpath, target, sizeof(target) - 1);
+	if (ret > 0)
+	{
+		target[ret] = '\0';
+		struct vchroot_unexpand_args unex;
+		strncpy(unex.path, target, sizeof(unex.path) - 1);
+		unex.path[sizeof(unex.path) - 1] = '\0';
+		if (vchroot_unexpand(&unex) == 0)
+			strncpy(info->pvi_cdir.vip_path, unex.path, sizeof(info->pvi_cdir.vip_path) - 1);
+		else
+			strncpy(info->pvi_cdir.vip_path, target, sizeof(info->pvi_cdir.vip_path) - 1);
+	}
+	else
+	{
+		strcpy(info->pvi_cdir.vip_path, "/");
+	}
+
+	info->pvi_cdir.vip_vi.vi_type = 2; // VDIR
+	darling_stat64_t st_cwd;
+	if (sys_stat64(info->pvi_cdir.vip_path, &st_cwd) == 0)
+	{
+		info->pvi_cdir.vip_vi.vi_stat.vst_dev = st_cwd.st_dev;
+		info->pvi_cdir.vip_vi.vi_stat.vst_mode = st_cwd.st_mode;
+		info->pvi_cdir.vip_vi.vi_stat.vst_ino = st_cwd.st_ino;
+		info->pvi_cdir.vip_vi.vi_stat.vst_uid = st_cwd.st_uid;
+		info->pvi_cdir.vip_vi.vi_stat.vst_gid = st_cwd.st_gid;
+		info->pvi_cdir.vip_vi.vi_stat.vst_size = st_cwd.st_size;
+	}
+
+	// 2. ROOT
+	__simple_sprintf(linkpath, "/proc/%d/root", pid);
+	ret = sys_readlink(linkpath, target, sizeof(target) - 1);
+	if (ret > 0)
+	{
+		target[ret] = '\0';
+		struct vchroot_unexpand_args unex;
+		strncpy(unex.path, target, sizeof(unex.path) - 1);
+		unex.path[sizeof(unex.path) - 1] = '\0';
+		if (vchroot_unexpand(&unex) == 0)
+			strncpy(info->pvi_rdir.vip_path, unex.path, sizeof(info->pvi_rdir.vip_path) - 1);
+		else
+			strncpy(info->pvi_rdir.vip_path, target, sizeof(info->pvi_rdir.vip_path) - 1);
+	}
+	else
+	{
+		strcpy(info->pvi_rdir.vip_path, "/");
+	}
+
+	info->pvi_rdir.vip_vi.vi_type = 2; // VDIR
+	darling_stat64_t st_root;
+	if (sys_stat64(info->pvi_rdir.vip_path, &st_root) == 0)
+	{
+		info->pvi_rdir.vip_vi.vi_stat.vst_dev = st_root.st_dev;
+		info->pvi_rdir.vip_vi.vi_stat.vst_mode = st_root.st_mode;
+		info->pvi_rdir.vip_vi.vi_stat.vst_ino = st_root.st_ino;
+		info->pvi_rdir.vip_vi.vi_stat.vst_uid = st_root.st_uid;
+		info->pvi_rdir.vip_vi.vi_stat.vst_gid = st_root.st_gid;
+		info->pvi_rdir.vip_vi.vi_stat.vst_size = st_root.st_size;
+	}
+
+	return sizeof(struct proc_vnodepathinfo);
 }

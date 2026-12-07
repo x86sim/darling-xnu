@@ -144,6 +144,13 @@ void pthread_entry_point_wrapper(void* self, int thread_port, void* funptr,
 	register void*         arg4 asm("x3") = funarg;
 	register unsigned long arg5 asm("x4") = stack_addr;
 	register unsigned int  arg6 asm("w5") = flags;
+#elif defined(__ppc__)
+	register void*         arg1 asm("r3") = self;
+	register int           arg2 asm("r4") = thread_port;
+	register void*         arg3 asm("r5") = funptr;
+	register void*         arg4 asm("r6") = funarg;
+	register unsigned long arg5 asm("r7") = stack_addr;
+	register unsigned int  arg6 asm("r8") = flags;
 #endif
 
 #if __x86_64__
@@ -175,6 +182,16 @@ void pthread_entry_point_wrapper(void* self, int thread_port, void* funptr,
 		"r"(arg1),"r"(arg2),"r"(arg3),"r"(arg4),"r"(arg5),"r"(arg6),
 		[pthread_entry_point] "r"(pthread_entry_point)
 	);
+#elif defined(__ppc__)
+	__asm__ __volatile__ (
+		// `_thread_start` takes its arguments in r3-r8, as a C function does.
+		"mtctr %[pthread_entry_point]\n"
+		"bctr\n"
+		::
+		"r"(arg1),"r"(arg2),"r"(arg3),"r"(arg4),"r"(arg5),"r"(arg6),
+		[pthread_entry_point] "r"(pthread_entry_point)
+		: "ctr"
+	);
 #else
 	#error "Missing assembly for architecture"
 	// pthread_entry_point(self, thread_port, funptr, funarg, stack_addr, flags);
@@ -186,6 +203,7 @@ void pthread_entry_point_wrapper(void* self, int thread_port, void* funptr,
 	__builtin_unreachable();
 }
 
+// Called once when a workqueue thread starts; reused threads call wqueue_entry_point_asm_jump directly.
 void wqueue_entry_point_wrapper(void* self, int thread_port, void* stackaddr,
 		void* item, int reuse, int nevents)
 {
@@ -197,6 +215,7 @@ void wqueue_entry_point_wrapper(void* self, int thread_port, void* stackaddr,
 	__asm__ __volatile__ ("movq %%rsp, %0" : "=r"(sp));
 	_pthread_setspecific_direct(__PTK_DARLING_WQ_ENTRY_SP, sp);
 	_pthread_setspecific_direct(__PTK_DARLING_WQ_FLAGS, reuse); // x86Sim: see wq_mgr_* in workq_kernreturn.c
+	set_thread_handles((uintptr_t) self);
 	wqueue_entry_point_asm_jump(self, thread_port, stackaddr, item, reuse, nevents);
 }
 
@@ -319,6 +338,10 @@ void wqueue_entry_point_asm_jump(void* self, int thread_port, void* stackaddr,
 		[wqueue_entry_point] "r"(wqueue_entry_point)
 		: "memory", "x16"
 	);
+#elif defined(__ppc__)
+	// The ppc slice has no workqueue threads (no libdispatch; libpthread's _start_wqthread is not built for it).
+	(void)self; (void)thread_port; (void)stackaddr; (void)item; (void)reuse; (void)nevents;
+	__builtin_trap();
 #else
 	#error "Missing assembly for architecture"
 	// wqueue_entry_point(self, thread_port, stackaddr, item, reuse, nevents);
