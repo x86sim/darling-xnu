@@ -109,10 +109,7 @@ EXPORT int work_interval_instance_set_complexity(void* instance, uint8_t high, u
 
 #define SIM_AT_FDCWD -2
 
-EXPORT int openat_authenticated_np(int fd, const char* path, int oflag, int authenticated_fd)
-{
-	return openat(fd, path, oflag, 0);
-}
+// openat_authenticated_np: libsyscall/wrappers/open_dprotected_np.c (upstream Darling)
 
 // mkfifoat and mknodat are real syscalls now (553, 554; libsyscall's _mkfifoat.S / _mknodat.S, upstream Darling)
 
@@ -125,11 +122,8 @@ EXPORT int posix_spawnattr_setdataless_iopolicy_np(void* attr, int policy)
 }
 
 /* --- Skywalk channels (user-space networking): unsupported ------------- */
+// os_channel_attr_*: libsyscall/wrappers/skywalk/channel_attributes.c (upstream Darling)
 
-EXPORT void* os_channel_attr_create(void) { return NULL; }
-EXPORT void os_channel_attr_destroy(void* attr) { }
-EXPORT int os_channel_attr_get(void* attr, int type, uint64_t* value) { return ENOTSUP; }
-EXPORT int os_channel_attr_set(void* attr, int type, uint64_t value) { return ENOTSUP; }
 EXPORT void* os_channel_create_extended(const void* uuid, uint32_t port, int dir, int ring, void* attr) { return NULL; }
 EXPORT int os_channel_get_fd(void* channel) { return -1; }
 EXPORT int os_channel_read_attr(void* channel, void* attr) { return ENOTSUP; }

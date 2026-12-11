@@ -64,7 +64,8 @@ int kernel_control_open(int type, int protocol)
         LINUX_SYSCALL(__NR_close, fd);
         return status;
     }
-    nosigpipe_created(fd);
+    // x86Sim: no nosigpipe_created(fd): our SO_NOSIGPIPE table keys each descriptor by its socket's cookie, so a
+    // reused descriptor number never inherits the flag
     return fd;
 }
 
