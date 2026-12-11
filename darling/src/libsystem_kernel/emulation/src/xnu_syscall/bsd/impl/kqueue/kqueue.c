@@ -1,6 +1,29 @@
 #include <darling/emulation/xnu_syscall/bsd/impl/kqueue/kqueue.h>
 #include <darling/emulation/other/mach/foreign_hook.h>
 
+// The static dyld and PPC variants do not include libkqueue.
+// x86Sim: libkqueue overrides these; a foreign libSystem's (the iOS simulator's) libkqueue_sim is reached by its
+// foreign hook
+__attribute__((weak, visibility("default")))
+int kqueue_close(int fd)
+{
+	FOREIGN_HOOK(int (*)(int), foreign, "__darling_sim_kqueue_close");
+	return foreign ? foreign(fd) : 0;
+}
+
+__attribute__((weak, visibility("default")))
+void kqueue_closed_fd(int fd)
+{
+	FOREIGN_HOOK(void (*)(int), foreign, "__darling_sim_kqueue_closed_fd");
+	if (foreign)
+		foreign(fd);
+}
+
+__attribute__((weak, visibility("default")))
+void kqueue_atfork(void)
+{
+}
+
 #include <stddef.h>
 #include <sys/errno.h>
 

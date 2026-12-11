@@ -85,6 +85,7 @@
 #include <darling/emulation/xnu_syscall/bsd/impl/network/sendmsg.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/network/sendfile.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/network/msg_x.h>
+#include <darling/emulation/xnu_syscall/bsd/impl/network/necp.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/network/sendto.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/network/setsockopt.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/network/shutdown.h>
@@ -383,8 +384,8 @@ void* __bsd_syscall_table[BSD_SYSCALL_TABLE_SIZE] = {
 	[203] = sys_mlock,
 	[204] = sys_munlock,
 	[216] = sys_open_dprotected_np,
+	[218] = sys_openat_dprotected_np,
 	[217] = sys_statv,
-	[218] = sys_lstatv,
 	[219] = sys_fstatv,
 	[220] = sys_getattrlist,
 	[221] = sys_setattrlist,
@@ -565,6 +566,8 @@ void* __bsd_syscall_table[BSD_SYSCALL_TABLE_SIZE] = {
 	[487] = sys_guarded_writev_np, // x86Sim
 	[499] = sys_work_interval_ctl, // x86Sim: see x86sim_memfd.c
 	[500] = sys_getentropy,
+	[501] = sys_necp_open,
+	[502] = sys_necp_client_action,
 	[515] = sys_ulock_wait,
 	[516] = sys_ulock_wake,
 	[517] = sys_fclonefileat,

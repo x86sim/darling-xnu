@@ -34,6 +34,8 @@ include_directories(
 	${CMAKE_CURRENT_BINARY_DIR}/src/other
 	${CMAKE_BINARY_DIR}/src/external/darlingserver/include
 	${CMAKE_SOURCE_DIR}/src/external/darlingserver/include
+	# pef/macbinary.h, the MacBinary rules of LaunchCFMApp (execve_classic.c)
+	${CMAKE_SOURCE_DIR}/src/libpef/include
 )
 
 mig(src/other/signal/mach_exc.defs)
@@ -56,6 +58,7 @@ set(common_sources
 
 set(conversion_sources
 	src/conversion/fcntl/open.c
+	src/conversion/iovec.c
 	src/conversion/network/cmsg.c
 	src/conversion/network/duct.c
 	src/conversion/network/getsockopt.c
@@ -122,6 +125,8 @@ set(xnu_syscall_bsd_sources
 
 	src/xnu_syscall/bsd/helper/stat/guest_mount.c
 	src/xnu_syscall/bsd/helper/stat/mount_options.c
+	src/xnu_syscall/bsd/helper/xattr/appledouble.c
+	src/xnu_syscall/bsd/helper/xattr/xattr_store.c
 
 	src/xnu_syscall/bsd/helper/ioctl/termios.c
 	src/xnu_syscall/bsd/helper/ioctl/filio.c
@@ -131,6 +136,7 @@ set(xnu_syscall_bsd_sources
 	src/xnu_syscall/bsd/helper/misc/fdpath.c
 	src/xnu_syscall/bsd/helper/misc/dataless.c
 	src/xnu_syscall/bsd/helper/misc/fstore_passthrough.c
+	src/xnu_syscall/bsd/helper/misc/binpref.c
 	src/xnu_syscall/bsd/helper/misc/nofile_limit.c
 	src/xnu_syscall/bsd/helper/misc/posix_ipc_name.c
 	src/xnu_syscall/bsd/helper/misc/host_platform.c
@@ -150,6 +156,7 @@ set(xnu_syscall_bsd_sources
 	src/xnu_syscall/bsd/helper/network/rtnetlink.c
 	src/xnu_syscall/bsd/helper/network/sostate.c
 	src/xnu_syscall/bsd/helper/network/sockutil.c
+	src/xnu_syscall/bsd/helper/network/kernel_control.c
 	src/xnu_syscall/bsd/helper/network/nosigpipe.c
 	src/xnu_syscall/bsd/helper/network/tcpinfo.c
 	src/xnu_syscall/bsd/helper/network/sockextra.c
@@ -237,12 +244,14 @@ set(xnu_syscall_bsd_sources
 	src/xnu_syscall/bsd/impl/network/sendmsg.c
 	src/xnu_syscall/bsd/impl/network/sendfile.c
 	src/xnu_syscall/bsd/impl/network/msg_x.c
+	src/xnu_syscall/bsd/impl/network/necp.c
 	src/xnu_syscall/bsd/impl/network/sendto.c
 	src/xnu_syscall/bsd/impl/network/setsockopt.c
 	src/xnu_syscall/bsd/impl/network/shutdown.c
 	src/xnu_syscall/bsd/impl/network/socket.c
 	src/xnu_syscall/bsd/impl/network/socketpair.c
 	src/xnu_syscall/bsd/impl/process/execve.c
+	src/xnu_syscall/bsd/impl/process/execve_classic.c
 	src/xnu_syscall/bsd/impl/process/fork.c
 	src/xnu_syscall/bsd/impl/process/getpriority.c
 	src/xnu_syscall/bsd/impl/process/posix_spawn.c

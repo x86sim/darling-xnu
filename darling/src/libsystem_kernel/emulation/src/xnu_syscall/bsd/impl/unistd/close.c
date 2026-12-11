@@ -15,24 +15,7 @@
 #include <darling/emulation/xnu_syscall/bsd/helper/bpf/bpf_device.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/network/nosigpipe.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/network/sockopt_extra.h>
-#include <_libkernel_init.h>
-
-__attribute__((weak))
-__attribute__((visibility("default")))
-int kqueue_close(int kq)
-{
-	FOREIGN_HOOK(int (*)(int), foreign, "__darling_sim_kqueue_close");
-	return foreign ? foreign(kq) : 0;
-}
-
-__attribute__((weak))
-__attribute__((visibility("default")))
-void kqueue_closed_fd(int fd)
-{
-	FOREIGN_HOOK(void (*)(int), foreign, "__darling_sim_kqueue_closed_fd");
-	if (foreign)
-		foreign(fd);
-}
+#include <darling/emulation/xnu_syscall/bsd/impl/kqueue/kqueue.h>
 
 long sys_close(int fd)
 {
@@ -51,13 +34,8 @@ long sys_close_nocancel(int fd)
 		return 0;
 	}
 
-	// x86Sim: the weak kqueue_close()/kqueue_closed_fd() above (libkqueue overrides them; the simulator's
-	// libkqueue_sim is reached by its foreign hook), not upstream's _libkernel_functions->kqueue_close: a foreign
-	// libSystem's table (version 5+, the iOS simulator's) has its own fields in the Darling-only slots
-	if (kqueue_close(fd)) {
-		// this FD belongs to libkqueue and it will take care of closing it
+	if (kqueue_close(fd))
 		return 0;
-	}
 
 	socket_tables_close(fd);
 	sockextra_closed(fd); // x86Sim
@@ -67,11 +45,13 @@ long sys_close_nocancel(int fd)
 	bpf_device_close(fd);
 	sockopt_extra_closed(fd);
 
+	// Drop libkqueue's registrations for this number before releasing it: once it is
+	// released, another thread can get the same number and register it with a kqueue.
+	kqueue_closed_fd(fd);
+
 	ret = LINUX_SYSCALL1(__NR_close, fd);
 	if (ret < 0)
 		ret = errno_linux_to_bsd(ret);
-	else
-		kqueue_closed_fd(fd);
 
 	return ret;
 }

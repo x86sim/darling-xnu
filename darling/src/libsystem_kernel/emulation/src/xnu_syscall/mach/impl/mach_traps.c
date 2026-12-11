@@ -295,7 +295,8 @@ static kern_return_t semaphore_wait_common(const char* name, mach_port_name_t wa
 		}
 
 		if (code < 0) {
-			if (code == -LINUX_EINTR) {
+			// the server is gone (the container is shutting down)
+			if (code == -LINUX_EINTR || code == -LINUX_ECONNREFUSED) {
 				return KERN_ABORTED;
 			}
 			__simple_printf("%s failed (internally): %d\n", name, code);
@@ -676,9 +677,9 @@ kern_return_t _kernelrpc_mach_vm_map_trap_impl(
 				vm_prot_t cur_protection
 )
 {
-	// We cannot allocate memory in other processes
+	// like XNU's trap, which maps only into the caller: MACH_SEND_INVALID_DEST sends libsyscall to the MIG path
 	if (target != 0 && target != mach_task_self())
-		return KERN_FAILURE;
+		return MACH_SEND_INVALID_DEST;
 
 	void* addr;
 	int prot = 0;
@@ -1000,6 +1001,12 @@ kern_return_t _kernelrpc_mach_port_get_attributes_impl(
 {
 	int code = dserver_rpc_mach_port_get_attributes(target, name, flavor, port_info_out, port_info_outCnt);
 
+#ifdef LINUX_ABI_GUEST_BIG_ENDIAN
+	// the server stores the integers of the port information in its own byte order
+	if (code == KERN_SUCCESS && port_info_outCnt != NULL)
+		linux_le32_array(port_info_out, *port_info_outCnt);
+#endif
+
 	if (code < 0) {
 		__simple_printf("mach_port_get_attributes failed (internally): %d\n", code);
 		__simple_abort();
@@ -1170,6 +1177,17 @@ kern_return_t syscall_thread_switch_impl(
 
 	// TODO: we could implement this with yield_to() in LKM
 	return KERN_SUCCESS;
+}
+
+kern_return_t mach_voucher_extract_attr_recipe_trap_impl(mach_port_name_t voucher, mach_voucher_attr_key_t key,
+	mach_voucher_attr_raw_recipe_t recipe, mach_msg_type_number_t *recipe_size)
+{
+	int code = dserver_rpc_mach_voucher_extract_attr_recipe(voucher, key, recipe, recipe_size);
+	if (code < 0) {
+		__simple_printf("mach_voucher_extract_attr_recipe failed (internally): %d\n", code);
+		__simple_abort();
+	}
+	return code;
 }
 
 mach_port_name_t task_self_trap_impl(void)

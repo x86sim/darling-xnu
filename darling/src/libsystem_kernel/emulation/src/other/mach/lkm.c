@@ -28,7 +28,10 @@ extern int sys_kill(int, int);
 extern int sys_getrlimit(int, struct rlimit*);
 extern int sys_dup2(int, int);
 extern int sys_fcntl(int, int, int);
+#ifndef VARIANT_DYLD
+// x86Sim: the Apple initializer table (darling_foreign_libsystem(), darling_foreign_hook())
 extern _libkernel_functions_t _libkernel_functions;
+#endif
 
 VISIBLE
 struct elf_calls* _elfcalls;
@@ -105,35 +108,30 @@ static void elfcalls_from_applep(const char** applep)
 
 void mach_driver_init(const char** applep)
 {
-#ifdef VARIANT_DYLD
+	// mldr supplies the interface in the Apple vector for both initializers.
+	// Apple libSystem does not register Darling's dyld callbacks.
 	elfcalls_from_applep(applep);
-#else
-	if (darling_libkernel_functions_present())
-	{
-		// ask for elfcalls already set up by dyld
-		void* (*p2)(void) = NULL;
-		_libkernel_functions->dyld_func_lookup("__dyld_get_elfcalls", (void**)&p2);
+#ifndef VARIANT_DYLD
+	// Retain the registered loader callback for native Darling libSystem.
+	void* (*p2)(void) = NULL;
+	if (!_elfcalls && _darling_libkernel_functions && _darling_libkernel_functions->dyld_func_lookup) {
+		_darling_libkernel_functions->dyld_func_lookup("__dyld_get_elfcalls", (void**)&p2);
 		if (p2) {
 			_elfcalls = p2();
 #if defined(__aarch64__)
 			size_t (*get_size)(void) = NULL;
 			_elfcalls_size = 0;
-			_libkernel_functions->dyld_func_lookup("__dyld_get_elfcalls_size", (void**)&get_size);
+			_darling_libkernel_functions->dyld_func_lookup("__dyld_get_elfcalls_size", (void**)&get_size);
 			if (_elfcalls && get_size)
 				_elfcalls_size = get_size();
 #endif
 		}
 	}
-	else
+	if (!_elfcalls && !darling_libkernel_functions_present())
 	{
-		// A foreign (e.g. iOS simulator) libSystem: no dyld_func_lookup, but mldr's apple strings are passed through
-		if (applep)
-			elfcalls_from_applep(applep);
-		if (!_elfcalls)
-		{
-			__simple_printf("mach_driver_init: foreign libSystem and no elf_calls in apple strings\n");
-			__builtin_trap();
-		}
+		// x86Sim: a foreign (e.g. iOS simulator) libSystem has no dyld_func_lookup; mldr's apple strings must have it
+		__simple_printf("mach_driver_init: foreign libSystem and no elf_calls in apple strings\n");
+		__builtin_trap();
 	}
 
 #if defined(__aarch64__)
@@ -143,8 +141,8 @@ void mach_driver_init(const char** applep)
 		// table; otherwise the main thread falls back to the shared zero TSD page, and libpthread
 		// adopts a pthread structure with thread_id 0 (breaking mutex ownership checks).
 		void* (*dyld_get_tsd_base)(void) = NULL;
-		if (_libkernel_functions && _libkernel_functions->dyld_func_lookup)
-			_libkernel_functions->dyld_func_lookup("__dyld_get_tsd_base", (void**)&dyld_get_tsd_base);
+		if (_darling_libkernel_functions && _darling_libkernel_functions->dyld_func_lookup)
+			_darling_libkernel_functions->dyld_func_lookup("__dyld_get_tsd_base", (void**)&dyld_get_tsd_base);
 		if (dyld_get_tsd_base && !sys_thread_has_tsd_base()) {
 			void* base = dyld_get_tsd_base();
 			if (base != NULL)

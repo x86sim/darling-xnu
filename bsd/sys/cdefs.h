@@ -337,6 +337,27 @@
 #endif
 
 /*
+ * __swift_nonisolated and __swift_nonisolated_unsafe mark a declaration as
+ * nonisolated (or nonisolated(unsafe), for global variables such as the
+ * standard streams) for Swift concurrency checking. They expand to nothing
+ * for a compiler without the swift_attr attribute.
+ */
+#ifndef __swift_nonisolated
+#if __has_attribute(swift_attr)
+#define __swift_nonisolated             __attribute__((__swift_attr__("nonisolated")))
+#else
+#define __swift_nonisolated
+#endif
+#endif
+#ifndef __swift_nonisolated_unsafe
+#if __has_attribute(swift_attr)
+#define __swift_nonisolated_unsafe      __attribute__((__swift_attr__("nonisolated(unsafe)")))
+#else
+#define __swift_nonisolated_unsafe
+#endif
+#endif
+
+/*
  * __abortlike is the attribute to put on functions like abort() that are
  * typically used to mark assertions. These optimize the codegen
  * for outlining while still maintaining debugability.
@@ -963,6 +984,63 @@
 #ifndef __XNU_PRIVATE_EXTERN
 #define __XNU_PRIVATE_EXTERN __attribute__((visibility("hidden")))
 #endif
+
+#if __has_include(<ptrcheck.h>)
+#include <ptrcheck.h>
+#else
+#if __has_feature(bounds_safety)
+#error -fbounds-safety is enabled, but <ptrcheck.h> is missing. \
+        This will lead to difficult-to-diagnose compilation errors.
+#endif /* __has_feature(bounds_safety) */
+
+/*
+ * We intentionally define to nothing pointer attributes which do not have an
+ * impact on the ABI. __indexable and __bidi_indexable are not defined because
+ * of the ABI incompatibility that makes the diagnostic preferable.
+ */
+#define __has_ptrcheck 0
+#define __single
+#define __unsafe_indexable
+#define __counted_by(N)
+#define __counted_by_or_null(N)
+#define __sized_by(N)
+#define __sized_by_or_null(N)
+#define __ended_by(E)
+#define __terminated_by(T)
+#define __null_terminated
+
+/*
+ * Similarly, we intentionally define to nothing the
+ * __ptrcheck_abi_assume_single and __ptrcheck_abi_assume_unsafe_indexable
+ * macros because they do not lead to an ABI incompatibility. However, we do not
+ * define the indexable and unsafe_indexable ones because the diagnostic is
+ * better than the silent ABI break.
+ */
+#define __ptrcheck_abi_assume_single()
+#define __ptrcheck_abi_assume_unsafe_indexable()
+
+/* __unsafe_forge intrinsics are defined as regular C casts. */
+#define __unsafe_forge_bidi_indexable(T, P, S) ((T)(P))
+#define __unsafe_forge_single(T, P) ((T)(P))
+#define __unsafe_forge_terminated_by(T, P, E) ((T)(P))
+#define __unsafe_forge_null_terminated(T, P) ((T)(P))
+#define __terminated_by_to_indexable(P) (P)
+#define __unsafe_terminated_by_to_indexable(P) (P)
+#define __null_terminated_to_indexable(P) (P)
+#define __unsafe_null_terminated_to_indexable(P) (P)
+#define __unsafe_terminated_by_from_indexable(T, P, ...) (P)
+#define __unsafe_null_terminated_from_indexable(P, ...) (P)
+
+/* decay operates normally; attribute is meaningless without pointer checks. */
+#define __array_decay_dicards_count_in_parameters
+
+/* this is a write-once variable; not useful without pointer checks. */
+#define __unsafe_late_const
+
+#define __ptrcheck_unavailable
+#define __ptrcheck_unavailable_r(REPLACEMENT)
+
+#endif /* !__has_include(<ptrcheck.h>) */
 
 /*
  * Architecture validation for current SDK

@@ -10,6 +10,7 @@
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
 #include <darling/emulation/linux_premigration/vchroot_expand.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/misc/fsgetpath.h>
+#include <darling/emulation/xnu_syscall/bsd/helper/xattr/appledouble.h>
 
 extern char* strcpy(char* dst, const char* src);
 
@@ -106,5 +107,10 @@ long sys_renameatx_np(int fromfd, const char* from, int tofd, const char* to, un
 	else
 		fsgetpath_rename_done(vc2.dfd, vc2.path, &fr);
 	fsgetpath_docid_done(vc2.dfd, vc2.path, &d2);
+
+	// The AppleDouble file with the extended attributes of the file is renamed with it. Not for a swap of two
+	// names: there the sidecars would have to be swapped too (not done).
+	if (!(flags & DARWIN_RENAME_SWAP))
+		appledouble_rename(vc.dfd, vc.path, vc2.dfd, vc2.path);
 	return 0;
 }

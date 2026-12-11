@@ -69,23 +69,32 @@ typedef const struct _libkernel_functions {
 	int (*pthread_current_stack_contains_np)(const void *, size_t);
 
 	/* Subsequent versions must only add pointers! */
+} *_libkernel_functions_t;
+
 #ifdef DARLING
-	int (*dyld_func_lookup)(const char*,void**);
+// Apple and Darling initialize their own libSystem against the same libkernel.
+// Keep Darling-only callbacks outside the versioned Apple initializer table.
+typedef const struct _darling_libkernel_functions {
+	int (*dyld_func_lookup)(const char*, void**);
 	void (*posix_spawn_prepare)(void);
 	void (*posix_spawn_parent)(void);
 	void (*posix_spawn_child)(void);
 	void (*kqueue_closed_fd)(int fd);
 	int (*kqueue_close)(int kq);
+} *_darling_libkernel_functions_t;
+
+#ifdef VARIANT_DYLD
+// Static dyld uses the emulation objects before libSystem is initialized.
+static const _darling_libkernel_functions_t _darling_libkernel_functions = 0;
+#else
+extern _darling_libkernel_functions_t _darling_libkernel_functions;
 #endif
-} *_libkernel_functions_t;
+#endif
 
 #ifdef DARLING
-// Darling's libSystem passes version 4 followed by the Darling-only fields above.
-// Newer Apple libSystems (e.g. the iOS simulator's) use version 5+ and put their
-// own fields in those slots, so the Darling fields are only valid at version 4.
-#define DARLING_LIBKERNEL_FUNCTIONS_VERSION 4
-#define darling_libkernel_functions_present() \
-	(_libkernel_functions != NULL && _libkernel_functions->version == DARLING_LIBKERNEL_FUNCTIONS_VERSION)
+// x86Sim: whether libSystem is Darling's own: it registers its callbacks through __darling_libkernel_init. A foreign
+// libSystem (e.g. the iOS simulator runtime's) calls __libkernel_init alone.
+#define darling_libkernel_functions_present() (_darling_libkernel_functions != NULL)
 #endif
 
 typedef const struct _libkernel_string_functions {
@@ -131,6 +140,11 @@ struct ProgramVars; /* forward reference */
 
 void __libkernel_init(_libkernel_functions_t fns, const char *envp[],
     const char *apple[], const struct ProgramVars *vars);
+#ifdef DARLING
+void __darling_libkernel_init(_libkernel_functions_t fns,
+    _darling_libkernel_functions_t darling_fns, const char *envp[],
+    const char *apple[], const struct ProgramVars *vars);
+#endif
 
 kern_return_t __libkernel_platform_init(_libkernel_string_functions_t fns);
 
