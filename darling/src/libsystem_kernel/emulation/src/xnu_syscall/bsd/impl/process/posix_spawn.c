@@ -19,7 +19,6 @@
 #include <darling/emulation/xnu_syscall/bsd/impl/fcntl/open.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/unistd/read.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/unistd/write.h>
-#include <darling/emulation/xnu_syscall/bsd/impl/unistd/exit.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/unistd/close.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/unistd/pipe.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/unistd/dup2.h>
@@ -667,7 +666,8 @@ fail:
 		else
 		{
 			sys_write_nocancel(pipe[1], &ret, sizeof(ret));
-			sys_exit(127);
+			// not sys_exit(): it runs the exit handlers of the host libraries, and the parent waits for this child
+			LINUX_SYSCALL1(__NR_exit_group, 127);
 			__builtin_unreachable();
 		}
 	}
@@ -694,9 +694,20 @@ fail:
 		if (pid != NULL)
 			*pid = my_pid;
 
-		if (sys_read_nocancel(pipe[0], &ret, sizeof(ret)) != sizeof(ret))
+		// nothing but execve() closing the pipe, or the error of a child that is exiting
+		long bytes;
+		do {
+			bytes = sys_read_nocancel(pipe[0], &ret, sizeof(ret));
+		} while (bytes == -EINTR);
+		if (bytes != sizeof(ret))
 			ret = 0;
 		close_internal(pipe[0]);
+
+		// As in XNU, a spawn that fails in the child leaves none to wait for, and *pid keeps its pid.
+		if (ret != 0) {
+			while (sys_wait4_nocancel(my_pid, NULL, 0, NULL) == -EINTR)
+				;
+		}
 
 		if (ret == 0 && desc && desc->attrp && (desc->attrp->psa_flags & POSIX_SPAWN_START_SUSPENDED))
 		{

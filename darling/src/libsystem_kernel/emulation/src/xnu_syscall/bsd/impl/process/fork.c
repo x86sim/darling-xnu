@@ -82,6 +82,9 @@ long sys_fork(void)
 	int forker_pid = (int)LINUX_SYSCALL0(__NR_getpid);
 	int forker_tid = (int)LINUX_SYSCALL0(__NR_gettid);
 
+	// x86Sim: not upstream's kqueue_prefork(), which takes every kqueue's lock here: libSystem's fork() already holds
+	// malloc's locks, and a thread registering a knote allocates it under its kqueue's lock, so the two wait for each
+	// other. The child doesn't need the kqueues intact, it only forgets them (kqueue_child_reset_all below).
 	psynch_inproc_prefork(&psynch_sigmask);
 
 	// x86Sim: the raw syscall, not upstream's native_fork() (the host libc's fork()): glibc's fork() needs glibc's

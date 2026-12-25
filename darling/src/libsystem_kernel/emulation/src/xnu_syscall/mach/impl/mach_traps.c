@@ -670,6 +670,20 @@ kern_return_t _kernelrpc_mach_vm_protect_trap_impl(
 		return KERN_SUCCESS;
 	}
 
+	/* As in XNU's mach_vm_protect(), an empty range succeeds, a range that
+	 * wraps around is refused, and the change covers every page the range
+	 * touches: the start need not be page aligned (mprotect() refuses an
+	 * unaligned start with EINVAL). */
+	if (size == 0)
+		return KERN_SUCCESS;
+	if (address + size < address)
+		return KERN_INVALID_ARGUMENT;
+	const mach_vm_address_t page_mask = (mach_vm_address_t) vm_page_size - 1;
+	const mach_vm_address_t first_page = address & ~page_mask;
+	const mach_vm_address_t pages_end = (address + size + page_mask) & ~page_mask;
+	if (pages_end < first_page)
+		return KERN_INVALID_ARGUMENT;
+
 	/* VM_PROT_COPY asks for a private copy, so the range's maximum becomes
 	 * everything again and the new protection may exceed the old maximum. The
 	 * cap is dropped before the change (mprotect itself enforces the cap), but
@@ -702,14 +716,11 @@ kern_return_t _kernelrpc_mach_vm_protect_trap_impl(
 	// the maximum protection and lowers the current one to it (current &= new max): it never grants a right.
 	// set_maximum was ignored, so vm_protect(..., TRUE, VM_PROT_ALL) made read-only or guard pages writable.
 	// Without the maximum-protection table (DARLING_ENFORCE_MAX_PROTECTION unset, handled above when set), Linux has
-	// no maximum protection: each mapping in the range keeps (its protection & new_protection).
+	// no maximum protection: each mapping in the range keeps (its protection & new_protection). The pages are
+	// Linux's (4K); an empty or wrapping range was answered above.
 	{
 		unsigned long start = (unsigned long)address & ~4095UL;
 		unsigned long end = ((unsigned long)address + size + 4095UL) & ~4095UL;
-		if (size == 0)
-			return KERN_SUCCESS;
-		if (end < start)
-			return KERN_INVALID_ARGUMENT;
 		if (set_maximum)
 			return x86sim_protect_max(start, end, prot);
 		ret = mprotect((void*)start, end - start, prot);

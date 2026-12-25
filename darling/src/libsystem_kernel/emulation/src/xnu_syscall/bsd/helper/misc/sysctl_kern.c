@@ -6,6 +6,7 @@
 
 #include <darling/emulation/xnu_syscall/bsd/helper/misc/sysctl_proc.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/misc/getrlimit.h>
+#include <darling/emulation/xnu_syscall/bsd/impl/bsdthread/workq_kernreturn.h>
 #include <darling/emulation/linux_premigration/ext/sysinfo.h>
 #include <darling/emulation/linux_premigration/ext/syslog.h>
 #include <darling/emulation/linux_premigration/ext/sys/utsname.h>
@@ -30,6 +31,10 @@
 #include <darling-config.h>
 
 #define _KERN_BOOTSESSIONUUID 1100
+// the number macOS 26.7.3 gives kern.iossupportversion
+#define _KERN_IOSSUPPORTVERSION 142
+// the number of threads of a task that macOS 10.14.4 reports
+#define NUM_TASKTHREADS 2048
 
 enum {
 	_KERN_MSGBUF = 1000,
@@ -42,6 +47,9 @@ enum {
 	_KERN_OSVARIANT_STATUS,
 	_KERN_OSRELEASETYPE,
 	_KERN_MAX_TASK_PMEM,
+	_KERN_NUM_TASKTHREADS,
+	_KERN_WQ_MAX_THREADS,
+	_KERN_WQ_MAX_CONSTRAINED_THREADS,
 
 	_KERN_SEMMNS = 1000,
 };
@@ -55,10 +63,14 @@ static sysctl_handler(handle_ostype);
 static sysctl_handler(handle_hostname);
 static sysctl_handler(handle_domainname);
 static sysctl_handler(handle_osrelease);
+static sysctl_handler(handle_iossupportversion);
 static sysctl_handler(handle_version);
 static sysctl_handler(handle_osversion);
 static sysctl_handler(handle_maxproc);
 static sysctl_handler(handle_maxprocperuid);
+static sysctl_handler(handle_num_taskthreads);
+static sysctl_handler(handle_wq_max_threads);
+static sysctl_handler(handle_wq_max_constrained_threads);
 static sysctl_handler(handle_memorystatus_level);
 static sysctl_handler(handle_max_task_pmem);
 static sysctl_handler(handle_maxfiles);
@@ -99,6 +111,9 @@ const struct known_sysctl sysctls_kern[] = {
 	{ .oid = KERN_MAXPROCPERUID, .type = CTLTYPE_INT, .exttype = "I", .name = "maxprocperuid", .handler = handle_maxprocperuid },
 	{ .oid = KERN_MAXFILES, .type = CTLTYPE_INT, .exttype = "I", .name = "maxfiles", .handler = handle_maxfiles },
 	{ .oid = KERN_MAXFILESPERPROC, .type = CTLTYPE_INT, .exttype = "I", .name = "maxfilesperproc", .handler = handle_maxfilesperproc },
+	{ .oid = _KERN_NUM_TASKTHREADS, .type = CTLTYPE_INT, .exttype = "I", .name = "num_taskthreads", .handler = handle_num_taskthreads },
+	{ .oid = _KERN_WQ_MAX_THREADS, .type = CTLTYPE_INT, .exttype = "I", .name = "wq_max_threads", .handler = handle_wq_max_threads },
+	{ .oid = _KERN_WQ_MAX_CONSTRAINED_THREADS, .type = CTLTYPE_INT, .exttype = "I", .name = "wq_max_constrained_threads", .handler = handle_wq_max_constrained_threads },
 	{ .oid = _KERN_NUM_FILES, .type = CTLTYPE_INT, .exttype = "I", .name = "num_files", .handler = handle_num_files },
 	{ .oid = KERN_NETBOOT, .type = CTLTYPE_INT, .exttype = "I", .name = "netboot", .handler = handle_netboot },
 	{ .oid = KERN_SAFEBOOT, .type = CTLTYPE_INT, .exttype = "I", .name = "safeboot", .handler = handle_safeboot },
@@ -114,6 +129,7 @@ const struct known_sysctl sysctls_kern[] = {
 	{ .oid = _KERN_OSPRODUCTVERSION, .type = CTLTYPE_STRING, .exttype = "S", .name = "osproductversion", .handler = handle_osproductversion },
 	{ .oid = _KERN_BOOTARGS, .type = CTLTYPE_STRING, .exttype = "S", .name = "bootargs", .handler = handle_bootargs },
 	{ .oid = _KERN_BOOTSESSIONUUID, .type = CTLTYPE_STRING, .exttype = "S", .name = "bootsessionuuid", .handler = handle_bootsessionuuid },
+	{ .oid = _KERN_IOSSUPPORTVERSION, .type = CTLTYPE_STRING, .exttype = "S", .name = "iossupportversion", .handler = handle_iossupportversion },
 	{ .oid = KERN_OSREV, .type = CTLTYPE_INT, .exttype = "I", .name = "osrevision", .handler = handle_osrevision },
 	{ .oid = _KERN_HV_VMM_PRESENT, .type = CTLTYPE_INT, .exttype = "I", .name = "hv_vmm_present", .handler = handle_hv_vmm_present },
 	{ .oid = _KERN_OSVARIANT_STATUS, .type = CTLTYPE_QUAD, .exttype = "Q", .name = "osvariant_status", .handler = handle_osvariant_status },
@@ -422,6 +438,38 @@ sysctl_handler(handle_maxprocperuid)
 	return 0;
 }
 
+// a fixed int that cannot be set
+static long copyout_int(int value, void* old, unsigned long* oldlen, const void* _new)
+{
+	if (_new != NULL)
+		return -EPERM;
+	if (!oldlen)
+		return -EINVAL;
+	if (old != NULL)
+	{
+		if (*oldlen < sizeof(int))
+			return -ENOMEM;
+		*(int*) old = value;
+	}
+	*oldlen = sizeof(int);
+	return 0;
+}
+
+sysctl_handler(handle_num_taskthreads)
+{
+	return copyout_int(NUM_TASKTHREADS, old, oldlen, _new);
+}
+
+sysctl_handler(handle_wq_max_threads)
+{
+	return copyout_int(WQ_MAX_THREADS, old, oldlen, _new);
+}
+
+sysctl_handler(handle_wq_max_constrained_threads)
+{
+	return copyout_int(WQ_MAX_CONSTRAINED, old, oldlen, _new);
+}
+
 sysctl_handler(handle_netboot)
 {
 	int* ovalue = (int*) old;
@@ -510,6 +558,33 @@ static sysctl_handler(handle_osproductversion) {
 	copyout_string(s, (char*)old, oldlen);
 	return 0;
 };
+
+// The iOSSupportVersion of SystemVersion.plist, which the build fills with the product version. macOS 26.7.3 answers
+// "26.7" for release 26.7.3 (major.minor); macOS 10.14.4, which has no iOS support, has no such sysctl (ENOENT).
+// Versions 10.x are answered like that.
+static sysctl_handler(handle_iossupportversion) {
+	const char* s = EMULATED_OSPRODUCTVERSION;
+	const dserver_platform_identity_t* identity = platform_identity();
+	if (identity != NULL && identity->os_product_version[0] != '\0')
+		s = identity->os_product_version;
+
+	if (s[0] == '1' && s[1] == '0' && s[2] == '.')
+		return -ENOENT;
+
+	char version[32];
+	int dots = 0;
+	unsigned int len = 0;
+
+	// major.minor
+	while (len < sizeof(version) - 1 && s[len] != '\0' && !(s[len] == '.' && ++dots == 2))
+	{
+		version[len] = s[len];
+		len++;
+	}
+	version[len] = '\0';
+
+	return copyout_string(version, (char*)old, oldlen);
+}
 
 // Apple no longer changes this value
 // https://lists.apple.com/archives/darwin-dev/2005/Jul/msg00029.html

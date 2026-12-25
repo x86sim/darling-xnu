@@ -32,8 +32,6 @@
 // 512 in all (WORKQUEUE_MAXTHREADS). Overcommit, kevent, workloop and event manager requests may start threads past
 // the constrained limit: with one limit of 64 for every thread, a serial queue's work item (an NSTask's exit) could
 // not start while 64 dispatch_apply workers waited for it (SwiftLint's workers on SourceKitten's `xcrun -find swift`)
-#define WQ_MAX_THREADS	512
-#define WQ_MAX_CONSTRAINED	64
 extern void wq_dbg_line(const char* what, long a, long b, long c); // x86Sim debug (kevent_qos.c)
 
 #define WQOPS_QUEUE_ADD 1

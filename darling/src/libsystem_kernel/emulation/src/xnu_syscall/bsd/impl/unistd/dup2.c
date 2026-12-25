@@ -12,6 +12,7 @@
 #include <darling/emulation/xnu_syscall/bsd/helper/network/socktables.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/misc/nofile_limit.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/bpf/bpf_device.h>
+#include <darling/emulation/xnu_syscall/bsd/helper/misc/fd_confined.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/network/nosigpipe.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/kqueue/kqueue.h>
 
@@ -69,6 +70,7 @@ long sys_dup2(int fd_from, int fd_to)
 			bpf_device_close(fd_to);
 			bpf_device_dup(fd_from, fd_to);
 		}
+		fd_confined_dup(fd_from, fd_to);
 	}
 
 	return ret;

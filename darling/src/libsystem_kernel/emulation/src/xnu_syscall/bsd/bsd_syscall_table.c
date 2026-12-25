@@ -49,6 +49,7 @@
 #include <darling/emulation/xnu_syscall/bsd/impl/bsdthread/work_interval_ctl.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/misc/fsctl.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/misc/fsgetpath.h>
+#include <darling/emulation/xnu_syscall/bsd/impl/unistd/access_extended.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/misc/getentropy.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/misc/gethostuuid.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/misc/getlogin.h>
@@ -386,7 +387,6 @@ void* __bsd_syscall_table[BSD_SYSCALL_TABLE_SIZE] = {
 	[204] = sys_munlock,
 	[216] = sys_open_dprotected_np,
 	[218] = sys_openat_dprotected_np,
-	[217] = sys_statv,
 	[219] = sys_fstatv,
 	[220] = sys_getattrlist,
 	[221] = sys_setattrlist,
@@ -575,6 +575,8 @@ void* __bsd_syscall_table[BSD_SYSCALL_TABLE_SIZE] = {
 	[489] = sys_mremap_encrypted,
 	[520] = sys_terminate_with_payload,
 	[521] = sys_abort_with_payload,
+	[522] = sys_necp_session_open,
+	[523] = sys_necp_session_action,
 	[524] = sys_setattrlistat,
 	[598] = sys_x86sim_inotify, // x86Sim: Darling-private, see x86sim_inotify.c
 	[599] = sys_x86sim_memfd_for_region, // x86Sim: Darling-private (spike3/metal)

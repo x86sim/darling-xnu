@@ -147,6 +147,7 @@ set(xnu_syscall_bsd_sources
 	src/xnu_syscall/bsd/helper/misc/fstore_passthrough.c
 	src/xnu_syscall/bsd/helper/misc/binpref.c
 	src/xnu_syscall/bsd/helper/misc/nofile_limit.c
+	src/xnu_syscall/bsd/helper/misc/fd_confined.c
 	src/xnu_syscall/bsd/helper/misc/posix_ipc_name.c
 	src/xnu_syscall/bsd/helper/misc/process_facts.c
 	src/xnu_syscall/bsd/helper/misc/host_platform.c
@@ -167,6 +168,7 @@ set(xnu_syscall_bsd_sources
 	src/xnu_syscall/bsd/helper/network/sostate.c
 	src/xnu_syscall/bsd/helper/network/sockutil.c
 	src/xnu_syscall/bsd/helper/network/kernel_control.c
+	src/xnu_syscall/bsd/helper/network/local_peercred.c
 	src/xnu_syscall/bsd/helper/network/nosigpipe.c
 	src/xnu_syscall/bsd/helper/network/tcpinfo.c
 	src/xnu_syscall/bsd/helper/network/sockextra.c
@@ -341,6 +343,7 @@ set(xnu_syscall_bsd_sources
 	src/xnu_syscall/bsd/impl/unistd/dup2.c
 	src/xnu_syscall/bsd/impl/unistd/exit.c
 	src/xnu_syscall/bsd/impl/unistd/faccessat.c
+	src/xnu_syscall/bsd/impl/unistd/access_extended.c
 	src/xnu_syscall/bsd/impl/unistd/fchdir.c
 	src/xnu_syscall/bsd/impl/unistd/fchflags.c
 	src/xnu_syscall/bsd/impl/unistd/fchmod.c
