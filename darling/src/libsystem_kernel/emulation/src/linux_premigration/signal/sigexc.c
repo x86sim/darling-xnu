@@ -76,6 +76,8 @@ struct sigexc_thread_state
 	// (LINUX_SS_DISABLE in ss_flags when none is), and where that handler's stack started
 	struct linux_stack parked;
 	uintptr_t handler_sp;
+	// what sigexc_thread_setup() mapped for this stack; NULL for the main thread's, which is static
+	char* mapping;
 };
 #define SIGEXC_STATE_SIZE 64
 _Static_assert(sizeof(struct sigexc_thread_state) <= SIGEXC_STATE_SIZE, "state must fit its reserve");
@@ -435,19 +437,18 @@ void sigexc_setup2(void)
 		&set, NULL, sizeof(linux_sigset_t));
 }
 
+// every signal but the ones the kernel raises for a fault
+static const linux_sigset_t all_but_fault_signals = ~((1ull << (LINUX_SIGSEGV - 1)) | (1ull << (LINUX_SIGBUS - 1))
+	| (1ull << (LINUX_SIGILL - 1)) | (1ull << (LINUX_SIGFPE - 1)) | (1ull << (LINUX_SIGTRAP - 1))
+	| (1ull << (LINUX_SIGSYS - 1)));
+
 int sigexc_interrupt_enter(bool transparent)
 {
 	// a handler that ran while we wait for this reply would call interrupt_enter as well and take our reply for
 	// its own (they're indistinguishable); from then on, every call of both handlers would receive the reply meant
 	// for the call before it. so block the signals that run such handlers (all but the ones the kernel raises for
 	// a fault, which are synchronous and can't be held back) until the server has answered.
-	linux_sigset_t block = ~0ull;
-	block &= ~(1ull << (LINUX_SIGSEGV - 1));
-	block &= ~(1ull << (LINUX_SIGBUS - 1));
-	block &= ~(1ull << (LINUX_SIGILL - 1));
-	block &= ~(1ull << (LINUX_SIGFPE - 1));
-	block &= ~(1ull << (LINUX_SIGTRAP - 1));
-	block &= ~(1ull << (LINUX_SIGSYS - 1));
+	const linux_sigset_t block = all_but_fault_signals;
 	linux_sigset_t previous;
 
 	LINUX_SYSCALL(__NR_rt_sigprocmask, 0 /* LINUX_SIG_BLOCK */,
@@ -1674,24 +1675,36 @@ void sigexc_thread_setup(void)
 #endif
 
 	newstack.ss_sp = mapping + SIGEXC_THREAD_GUARD + SIGEXC_STATE_SIZE;
+	((struct sigexc_thread_state*) (mapping + SIGEXC_THREAD_GUARD))->mapping = mapping;
 	// not sys_sigaltstack(): that is the application's, and records the stack it replaces
 	LINUX_SYSCALL(__NR_sigaltstack, &newstack, NULL);
 }
 
-// Not called at the moment.
+// Gives the ending thread's alternate stack back (sigexc_thread_setup() maps one for every thread). The TSD that
+// recorded_state() reads may already be gone (see ksyn_thread_release_exiting()), so the stack is the one the kernel
+// has, and the state below it tells whether it is Darling's. Signals stay blocked from here on, but for the ones the
+// kernel raises for a fault: a handler would find the state through the stale TSD.
 void sigexc_thread_exit(void)
 {
-	struct sigexc_thread_state* state = thread_state();
-	if (state == NULL)
+	const linux_sigset_t block = all_but_fault_signals;
+	LINUX_SYSCALL(__NR_rt_sigprocmask, 0 /* LINUX_SIG_BLOCK */, &block, NULL, sizeof(linux_sigset_t));
+
+	// in use: the thread ends inside a handler that runs on it
+	struct linux_stack current;
+	if (LINUX_SYSCALL(__NR_sigaltstack, NULL, &current) != 0
+			|| (current.ss_flags & (LINUX_SS_DISABLE | LINUX_SS_ONSTACK)))
+		return;
+
+	// Below a stack of the application's there may be nothing mapped; Darling's starts right after the state, on
+	// the state's page. (Known limit: a thread that installed one of its own leaves Darling's mapped.)
+	char* page = (char*) ((uintptr_t) current.ss_sp & ~((uintptr_t) vm_page_size - 1));
+	if ((char*) current.ss_sp - page != SIGEXC_STATE_SIZE)
+		return;
+	char* mapping = ((const struct sigexc_thread_state*) page)->mapping;
+	if (mapping == NULL || mapping != page - SIGEXC_THREAD_GUARD)
 		return;
 
 	const struct linux_stack off = { .ss_sp = NULL, .ss_flags = LINUX_SS_DISABLE, .ss_size = 0 };
-	struct linux_stack current;
-	if (LINUX_SYSCALL(__NR_sigaltstack, NULL, &current) == 0 && current.ss_sp == state->darling.ss_sp)
-		LINUX_SYSCALL(__NR_sigaltstack, &off, NULL);
-
-	size_t size = state->darling.ss_size;
-	char* mapping = (char*) state->darling.ss_sp - SIGEXC_STATE_SIZE - SIGEXC_THREAD_GUARD;
-	_pthread_setspecific_direct(__PTK_DARLING_SIGEXC_SIGNAL, (void*) (uintptr_t) guard_signal());
-	sys_munmap(mapping, SIGEXC_THREAD_GUARD + SIGEXC_STATE_SIZE + size);
+	if (LINUX_SYSCALL(__NR_sigaltstack, &off, NULL) == 0)
+		sys_munmap(mapping, SIGEXC_THREAD_GUARD + SIGEXC_STATE_SIZE + current.ss_size);
 }
