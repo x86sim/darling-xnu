@@ -150,6 +150,7 @@ long sys_fork(void)
 		}
 		libsimple_lock_unlock(&fork_sync_lock);
 		psynch_inproc_postfork_parent(&psynch_sigmask);
+	}
 
 	if (ret < 0)
 		ret = errno_linux_to_bsd(ret);
