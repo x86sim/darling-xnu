@@ -27,6 +27,7 @@
 #include <darling/emulation/xnu_syscall/bsd/helper/misc/platform_identity.h>
 #include "proc_boottime.h"
 #include <darlingserver/rpc.h>
+#include <darling/emulation/xnu_syscall/bsd/helper/misc/boottime.h>
 
 #include <darling-config.h>
 
