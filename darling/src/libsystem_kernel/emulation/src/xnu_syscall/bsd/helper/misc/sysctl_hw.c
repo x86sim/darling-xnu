@@ -61,6 +61,8 @@ static sysctl_handler(handle_cpufamily);
 static sysctl_handler(handle_cpusubfamily);
 static sysctl_handler(handle_optional_one);
 static sysctl_handler(handle_optional_zero);
+static sysctl_handler(handle_optional_watchpoint);
+static sysctl_handler(handle_optional_breakpoint);
 
 // hw.optional.* (oids under _HW_OPTIONAL; an arm64 process only)
 static const struct known_sysctl sysctls_hw_optional_arm[] = {
@@ -103,6 +105,8 @@ static const struct known_sysctl sysctls_hw_optional[] = {
 	{ .oid = 12, .type = CTLTYPE_INT, .exttype = "I", .name = "ucnormal_mem", .handler = handle_optional_one },
 	{ .oid = 13, .type = CTLTYPE_INT, .exttype = "I", .name = "amx_version", .handler = handle_optional_zero },
 	{ .oid = _HW_OPTIONAL_ARM, .type = CTLTYPE_NODE, .exttype = "", .name = "arm", .subctls = sysctls_hw_optional_arm },
+	{ .oid = 14, .type = CTLTYPE_INT, .exttype = "I", .name = "watchpoint", .handler = handle_optional_watchpoint },
+	{ .oid = 15, .type = CTLTYPE_INT, .exttype = "I", .name = "breakpoint", .handler = handle_optional_breakpoint },
 	{ .oid = -1 }
 };
 
@@ -387,6 +391,26 @@ sysctl_handler(handle_optional_zero)
 		return -ENOENT;
 	sysctl_handle_size(sizeof(int));
 	*((int*) old) = 0;
+	return 0;
+}
+
+// The debug registers a thread can arm through ARM_DEBUG_STATE64. Debuggers ask here how many there are; these are the
+// numbers of Apple's processors.
+sysctl_handler(handle_optional_watchpoint)
+{
+	if (!X86SIM_ARM64())
+		return -ENOENT;
+	sysctl_handle_size(sizeof(int));
+	*((int*) old) = 4;
+	return 0;
+}
+
+sysctl_handler(handle_optional_breakpoint)
+{
+	if (!X86SIM_ARM64())
+		return -ENOENT;
+	sysctl_handle_size(sizeof(int));
+	*((int*) old) = 6;
 	return 0;
 }
 
