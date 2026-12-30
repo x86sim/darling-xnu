@@ -1,3 +1,4 @@
+#include <darling/emulation/xnu_syscall/bsd/helper/xattr/rsrc_fork.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/unistd/dup.h>
 #include <darling/emulation/other/mach/foreign_hook.h>
 
@@ -34,6 +35,8 @@ long sys_dup(int fd)
 			bpf_device_dup(fd, ret);
 			socket_tables_dup(fd, ret); // x86Sim
 			fd_confined_dup(fd, ret);
+			if (rsrc_fork_count)
+				rsrc_fork_dup(fd, ret);
 		}
 	}
 
