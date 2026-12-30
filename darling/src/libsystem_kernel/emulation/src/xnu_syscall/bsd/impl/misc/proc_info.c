@@ -53,6 +53,8 @@ extern void free(void* ptr);
 #include <darling/emulation/conversion/duct_errno.h>
 
 #define LINUX_PR_SET_NAME 15
+#define LINUX_SC_CLK_TCK 2
+#define LINUX_SC_PAGESIZE 30
 
 static long _proc_pidinfo(int32_t pid, uint32_t flavor, uint64_t arg, void* buffer, int32_t bufsize);
 long x86sim_dirtycontrol(int32_t pid, uint32_t flavor, uint64_t arg, void* buffer, int32_t bufsize); // x86Sim
@@ -67,6 +69,7 @@ extern char *strcpy(char *dest, const char *src);
 extern char *strncpy(char *dest, const char *src, __SIZE_TYPE__ n);
 extern int strncmp (const char * str1, const char * str2, __SIZE_TYPE__ num);
 extern char *strchr(char *str, int character);
+extern char* strstr(const char* s, const char* find);
 
 // x86Sim: proc_listpids/proc_listallpids (proc_info callnum 1): pids from /proc of the container's pid namespace.
 // type = PROC_ALL_PIDS/PGRP_ONLY/PPID_ONLY/UID_ONLY/RUID_ONLY/TTY_ONLY, typeinfo = the pgrp/ppid/uid.
@@ -233,6 +236,22 @@ static long x86sim_pid_rusage(int32_t pid, uint32_t flavor, void* buffer)
 	// right away. Left 0, launchd logged how long a job ran as 0 - start ("ran for 12297698399586ms")
 	if (exited)
 		ri[11] = darling_ns_to_mach(darling_monotonic_ns());        // ri_proc_exit_abstime
+	if (flavor >= RUSAGE_INFO_V2)
+	{
+		// Linux shows these only for processes that the caller may trace. They stay 0 for others.
+		// It counts a write when the page becomes dirty, macOS when it goes to the disk.
+		__simple_sprintf(path, "/proc/%d/io", pid);
+		if (read_string(path, stat, sizeof(stat)))
+		{
+			struct rusage_info_v2* ri2 = (struct rusage_info_v2*) ri;
+			const char* bytes = strstr(stat, "\nread_bytes: ");
+			if (bytes)
+				ri2->ri_diskio_bytesread = __simple_atoi(bytes + 13, NULL);
+			bytes = strstr(stat, "\nwrite_bytes: ");
+			if (bytes)
+				ri2->ri_diskio_byteswritten = __simple_atoi(bytes + 14, NULL);
+		}
+	}
 	if (flavor >= 4)
 		ri[2 + 28] = status_kb(status, "VmHWM") * 1024;             // ri_lifetime_max_phys_footprint
 	memcpy(buffer, ri, rusage_sizes[flavor]);
@@ -1816,9 +1835,16 @@ static long _proc_pidinfo_taskinfo(int32_t pid, void* buffer, int32_t bufsize)
 	// fill_taskprocinfo); /proc/<pid>/stat has rss in pages and times in clock ticks (USER_HZ 100): the resident
 	// size was 4096x too small, the CPU times 10^7x.
 	ti->pti_virtual_size = vsize;
-	ti->pti_resident_size = rss * 4096;
-	ti->pti_total_user = darling_ns_to_mach(utime * 10000000ULL);
-	ti->pti_total_system = darling_ns_to_mach(stime * 10000000ULL);
+	long page_size = native_sysconf(LINUX_SC_PAGESIZE);
+	if (page_size <= 0)
+		page_size = 4096;
+	ti->pti_resident_size = rss * page_size;
+	// in mach absolute time units, like proc_pid_rusage()
+	long ticks_per_sec = native_sysconf(LINUX_SC_CLK_TCK);
+	if (ticks_per_sec <= 0)
+		ticks_per_sec = 100;
+	ti->pti_total_user = darling_ns_to_mach((utime * 1000000000ULL) / ticks_per_sec);
+	ti->pti_total_system = darling_ns_to_mach((stime * 1000000000ULL) / ticks_per_sec);
 	// ti->pti_threads_user
 	// ti->pti_threads_system
 	// ti->pti_policy

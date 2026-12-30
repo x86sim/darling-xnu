@@ -1,6 +1,7 @@
 #include <darling/emulation/xnu_syscall/bsd/impl/psynch/ulock_wait.h>
 
 #include <sys/errno.h>
+#include <limits.h>
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -140,6 +141,16 @@ static long ulock_wait64(void* addr, uint64_t value, uint64_t timeout_ns, uint32
 	return LINUX_SYSCALL(__NR_futex_waitv, words, 2, 0, timeout, MONOTONIC_CLOCK);
 }
 
+// The threads of any process that wait on an address of shared memory. Requeueing the waiters of
+// a futex onto the address they already wait on neither wakes nor moves them, and the call returns
+// how many it went through. It reads nothing from the address. When it fails (the memory was
+// unmapped after the wake-up), report that someone may be waiting.
+static int ulock_shared_waiters(void* addr)
+{
+	long count = LINUX_SYSCALL(__NR_futex, addr, FUTEX_REQUEUE, 0, INT_MAX, addr);
+	return count >= 0 ? (int) count : 1;
+}
+
 static long ulock_wait_ns(uint32_t operation, void* addr, uint64_t value, uint64_t timeout_ns);
 
 // timeout is in us
@@ -189,9 +200,10 @@ static long ulock_wait_ns(uint32_t operation, void* addr, uint64_t value, uint64
 		// (upstream Darling) operations on memory shared between processes must use the shared futex key
 		uint32_t futex_flags = xnu_ulock_op_is_shared(op) ? 0 : FUTEX_PRIVATE_FLAG;
 		bool cancel_point = (operation & XNU_ULF_WAIT_CANCEL_POINT) != 0;
-		// (upstream Darling) waiters in other processes can't be counted here: a wait on shared memory reports that
-		// there may be others (below), the safe answer for a lock's waiters flag
-		bool counted = !xnu_ulock_op_is_shared(op) && ulock_waiter_add(addr);
+		// (upstream Darling) waiters in other processes can't be counted in the local table: on shared memory ask
+		// the kernel (ulock_shared_waiters()); a full private table still reports 1 (the safe answer for a lock).
+		bool shared = xnu_ulock_op_is_shared(op);
+		bool counted = !shared && ulock_waiter_add(addr);
 
 		ret = -LINUX_ENOSYS;
 		if (xnu_ulock_op_is_64bit(op))
@@ -216,10 +228,10 @@ static long ulock_wait_ns(uint32_t operation, void* addr, uint64_t value, uint64
 		uint32_t left = counted ? ulock_waiter_remove(addr) : 0;
 
 		// as XNU does, a wait that ended (or found the value changed: EAGAIN) returns how many other threads still
-		// wait. With the table full (or shared memory), say there are some: userspace then takes the slow path,
-		// always safe for a lock.
+		// wait. On shared memory ask the kernel; with the private table full, say there are some: userspace then
+		// takes the slow path, always safe for a lock.
 		if (ret >= 0 || ret == -LINUX_EAGAIN)
-			ret = counted ? (int) left : 1;
+			ret = counted ? (int) left : (shared ? ulock_shared_waiters(addr) : 1);
 	}
 	else
 		return -EINVAL;

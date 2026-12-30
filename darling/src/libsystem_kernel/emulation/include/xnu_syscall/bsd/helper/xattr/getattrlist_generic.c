@@ -13,6 +13,8 @@
 #include <darling/emulation/xnu_syscall/bsd/helper/misc/purgeable.h> // x86Sim
 #include <darling/emulation/xnu_syscall/bsd/helper/misc/crtime.h> // x86Sim
 #include <darling/emulation/xnu_syscall/bsd/helper/xattr/xattr_store.h> // x86Sim
+#include <darling/emulation/xnu_syscall/bsd/helper/xattr/rsrc_fork.h>
+#include <darling/emulation/conversion/duct_errno.h>
 #include <darling/emulation/conversion/stat/common.h>
 #include <darling/emulation/linux_premigration/vchroot_expand.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/misc/fdpath.h>
@@ -333,11 +335,23 @@ struct xnu_attrlist* alist, void *attributeBuffer, __SIZE_TYPE__ bufferSize, uns
 
 	strcpy(vc.path, path);
 	rv = vchroot_expand(&vc);
+	if (rv == -LINUX_ENOTDIR)
+	{
+		long fork = rsrc_fork_refused(atfd(fd), path);
+		if (fork != RSRC_NOT_FORK)
+			return fork;
+	}
 	if (rv < 0)
 		return errno_linux_to_bsd(rv);
 
 	rv = LINUX_SYSCALL(__NR_newfstatat, vc.dfd, vc.path, &lst,
 		(options & FSOPT_NOFOLLOW) ? LINUX_AT_SYMLINK_NOFOLLOW : 0);
+	if (rv == -LINUX_ENOTDIR)
+	{
+		long fork = rsrc_fork_refused(atfd(fd), path);
+		if (fork != RSRC_NOT_FORK)
+			return fork;
+	}
 	if (rv < 0)
 		return errno_linux_to_bsd(rv);
 
