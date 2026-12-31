@@ -20,6 +20,12 @@ int _dup_4libkqueue(int fd);
 VISIBLE
 int _internal_fd_4libkqueue(int fd);
 
+// Waits until epoll descriptor epfd is readable, however high its number is. Returns 1, 0 at the timeout, or a negative
+// BSD errno.
+struct timespec;
+VISIBLE
+int _wait_readable_4libkqueue(int epfd, const struct timespec* timeout);
+
 // How many signal handlers of the program have run on this thread: a wait that a signal ended goes on if none did (the
 // signal was one of Darling's own), and returns EINTR otherwise.
 VISIBLE
