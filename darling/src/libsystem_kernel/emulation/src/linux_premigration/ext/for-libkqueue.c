@@ -1,6 +1,7 @@
 #include <darling/emulation/linux_premigration/ext/for-libkqueue.h>
 
 #include <sys/errno.h>
+#include <sys/_types/_timespec.h>
 
 #include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
 #include <darling/emulation/conversion/errno.h>
@@ -45,6 +46,15 @@ int _dup_4libkqueue(int fd) {
 
 int _internal_fd_4libkqueue(int fd) {
 	return darling_internal_fd(fd);
+};
+
+int _wait_readable_4libkqueue(int epfd, const struct timespec* timeout) {
+	// Linux's struct pollfd; 1 is POLLIN
+	struct { int fd; short events, revents; } fds = { epfd, 1, 0 };
+	// Linux writes the time that is left into the timeout
+	struct timespec left = *timeout;
+	long ret = LINUX_SYSCALL(__NR_ppoll, &fds, 1, &left, 0, 0);
+	return ret < 0 ? errno_linux_to_bsd(ret) : (int) ret;
 };
 
 unsigned long _signal_handlers_run_4libkqueue(void) {
