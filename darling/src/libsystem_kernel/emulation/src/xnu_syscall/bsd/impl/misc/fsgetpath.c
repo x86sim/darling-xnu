@@ -31,6 +31,10 @@ static struct fsgp_entry
 	unsigned long long ino;
 	char path[FSGP_PATH];
 } fsgp_cache[FSGP_SLOTS];
+// The entry of each slot, plus one (0: none yet). Entries are taken in order, four to a page: placed by their hash, nearly
+// every path that a process remembered took a page of its own.
+static unsigned short fsgp_index[FSGP_SLOTS];
+static unsigned short fsgp_used;
 static int fsgp_lock;
 
 static void fsgp_acquire(void)
@@ -48,6 +52,15 @@ static unsigned int fsgp_slot(unsigned int dev, unsigned long long ino)
 {
 	unsigned long long h = (ino ^ ((unsigned long long) dev << 40)) * 0x9E3779B97F4A7C15ull;
 	return (unsigned int) (h >> 56) % FSGP_SLOTS;
+}
+
+// The entry for an ID's slot, with fsgp_lock held; NULL if it has none and `make` is 0
+static struct fsgp_entry* fsgp_at(unsigned int dev, unsigned long long ino, int make)
+{
+	unsigned short* i = &fsgp_index[fsgp_slot(dev, ino)];
+	if (!*i && make)
+		*i = ++fsgp_used;
+	return *i ? &fsgp_cache[*i - 1] : NULL;
 }
 
 // x86Sim: a table shared by every process of the prefix, so an ID one process handed out resolves in another.
@@ -121,8 +134,8 @@ void fsgetpath_remember(unsigned int dev, unsigned long long ino, const char* pa
 	__SIZE_TYPE__ len = __simple_strlen(path);
 	if (!ino || !len || len >= FSGP_PATH)
 		return;
-	struct fsgp_entry* e = &fsgp_cache[fsgp_slot(dev, ino)];
 	fsgp_acquire();
+	struct fsgp_entry* e = fsgp_at(dev, ino, 1);
 	e->dev = dev;
 	e->ino = ino;
 	for (__SIZE_TYPE__ i = 0; i <= len; i++)
@@ -162,9 +175,9 @@ static int fsgp_known(unsigned int dev, unsigned long long ino)
 		if (__atomic_load_n(&e->ino, __ATOMIC_ACQUIRE) == ino && e->dev == dev)
 			return 1;
 	}
-	struct fsgp_entry* e = &fsgp_cache[fsgp_slot(dev, ino)];
 	fsgp_acquire();
-	int known = ino && e->ino == ino && e->dev == dev;
+	struct fsgp_entry* e = ino ? fsgp_at(dev, ino, 0) : NULL;
+	int known = e && e->ino == ino && e->dev == dev;
 	fsgp_release();
 	return known;
 }
@@ -258,7 +271,7 @@ static void fsgp_move_dirs(const struct fsgp_move* m, int n)
 		__atomic_store_n(&e->ino, ino, __ATOMIC_RELEASE);
 	}
 	fsgp_acquire();
-	for (unsigned int i = 0; i < FSGP_SLOTS; i++)
+	for (unsigned int i = 0; i < fsgp_used; i++)
 	{
 		struct fsgp_entry* e = &fsgp_cache[i];
 		if (!e->ino)
@@ -406,12 +419,12 @@ long sys_fsgetpath(const char* buf, unsigned long size, void* fsid, unsigned lon
 	if (!buf || !fsid)
 		return -EFAULT;
 	unsigned int dev = ((unsigned int*) fsid)[0];
-	struct fsgp_entry* e = &fsgp_cache[fsgp_slot(dev, objid)];
 	long rv = -ENOENT;
 	char hit[FSGP_PATH];
 	hit[0] = 0;
 	fsgp_acquire();
-	if (e->ino == objid && e->dev == dev)
+	struct fsgp_entry* e = fsgp_at(dev, objid, 0);
+	if (e && e->ino == objid && e->dev == dev)
 	{
 		__SIZE_TYPE__ len = __simple_strlen(e->path);
 		for (__SIZE_TYPE__ i = 0; i <= len; i++)

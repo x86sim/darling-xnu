@@ -51,7 +51,10 @@ set_source_files_properties(
 	PROPERTIES PPC_COMPILE_FLAGS "-U_DARWIN_C_SOURCE")
 
 set(DYLIB_INSTALL_NAME "/usr/lib/system/libsystem_kernel.dylib")
+# Small variables that nearly every process writes go next to each other (libsystem_kernel.order). In between tables of up to
+# 4 MB, each had a page of its own: 7 KB of data took 120 KB in every process.
 add_circular(system_kernel FAT PPC PPC_STRICT
+	LINK_FLAGS "-Wl,-order_file,${CMAKE_CURRENT_SOURCE_DIR}/libsystem_kernel.order"
 	PPC_SIBLINGS system_c system_malloc system_pthread platform system_dyld compiler_rt
 	PPC_SOURCES
 		${libsyscall_ppc_sources}
