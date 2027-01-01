@@ -269,6 +269,7 @@ set(xnu_syscall_bsd_sources
 	src/xnu_syscall/bsd/impl/network/socketpair.c
 	src/xnu_syscall/bsd/impl/process/execve.c
 	src/xnu_syscall/bsd/impl/process/execve_classic.c
+	src/xnu_syscall/bsd/impl/process/execve_iigs.c
 	src/xnu_syscall/bsd/impl/process/fork.c
 	src/xnu_syscall/bsd/impl/process/getpriority.c
 	src/xnu_syscall/bsd/impl/process/posix_spawn.c
@@ -327,6 +328,7 @@ set(xnu_syscall_bsd_sources
 	src/xnu_syscall/bsd/impl/sysv_sem/semctl.c
 	src/xnu_syscall/bsd/impl/sysv_sem/semget.c
 	src/xnu_syscall/bsd/impl/sysv_sem/semop.c
+	src/xnu_syscall/bsd/impl/sysv_shm/shm.c
 	src/xnu_syscall/bsd/impl/time/futimes.c
 	src/xnu_syscall/bsd/impl/time/getitimer.c
 	src/xnu_syscall/bsd/impl/time/gettimeofday.c
