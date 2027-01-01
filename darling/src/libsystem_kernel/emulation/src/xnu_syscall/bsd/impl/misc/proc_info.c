@@ -29,6 +29,7 @@
 #include <darling/emulation/xnu_syscall/bsd/impl/unistd/getgid.h>
 #include <darling/emulation/common/simple.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/signal/kill.h>
+#include <darling/emulation/xnu_syscall/bsd/impl/misc/csops.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/unistd/getpid.h>
 #include <sys/signal.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/misc/readline.h>
@@ -52,6 +53,12 @@ extern void free(void* ptr);
 #include <darling/emulation/conversion/stat/common.h>
 #include <darling/emulation/conversion/duct_errno.h>
 
+// __proc_info() call numbers of the audit token signals, which <sys/proc_info.h> here does not have yet
+#ifndef PROC_INFO_CALL_SIGNAL_AUDITTOKEN
+#define PROC_INFO_CALL_SIGNAL_AUDITTOKEN    0x11
+#define PROC_INFO_CALL_TERMINATE_AUDITTOKEN 0x12
+#endif
+
 #define LINUX_PR_SET_NAME 15
 #define LINUX_SC_CLK_TCK 2
 #define LINUX_SC_PAGESIZE 30
@@ -61,6 +68,8 @@ long x86sim_dirtycontrol(int32_t pid, uint32_t flavor, uint64_t arg, void* buffe
 static long _proc_pidfdinfo(int32_t pid, uint32_t flavor, int fd, void* buffer, int32_t bufsize);
 static long _proc_pidinfo_listfds(int32_t pid, void* buffer, int32_t bufsize);
 static long _proc_pidinfo_vnodepathinfo(int32_t pid, void* buffer, int32_t bufsize);
+static long _proc_signal_audittoken(const audit_token_t* token, int32_t size, int sig);
+static long _proc_terminate_audittoken(const audit_token_t* token, int32_t size);
 
 extern __SIZE_TYPE__ strlen(const char *s);
 extern void *memset(void *s, int c, __SIZE_TYPE__ n);
@@ -258,6 +267,19 @@ static long x86sim_pid_rusage(int32_t pid, uint32_t flavor, void* buffer)
 	return 0;
 }
 
+// launchd_sim tears down a dead client's process-scoped XPC services (ServiceType Application) and stops jobs with
+// proc_terminate(). Unsupported, every such service outlived its client for good ("could not terminate service: 45",
+// "Abandoning PID"). XNU sends SIGKILL to a clean dirty-tracked process (memorystatus) and SIGTERM otherwise, and returns
+// the signal; launchd escalates to SIGKILL itself after its timeout.
+static int terminate_signal(int pid)
+{
+	uint32_t st = 0;
+	if (x86sim_dirtycontrol(pid, 3 /* PROC_DIRTYCONTROL_GET */, 0, &st, sizeof st) >= 0
+			&& (st & 1 /* TRACKED */) && !(st & 4 /* IS_DIRTY */))
+		return SIGKILL;
+	return SIGTERM;
+}
+
 long sys_proc_info(uint32_t callnum, int32_t pid, uint32_t flavor,
 		uint64_t arg, void* buffer, int32_t bufsize)
 {
@@ -305,22 +327,18 @@ long sys_proc_info(uint32_t callnum, int32_t pid, uint32_t flavor,
 			return _proc_listpids((uint32_t)pid, flavor, buffer, bufsize);
 		case 7: // PROC_INFO_CALL_TERMINATE: proc_terminate (x86Sim RAM 7)
 		{
-			// launchd_sim tears down a dead client's process-scoped XPC services (ServiceType Application) and stops
-			// jobs with proc_terminate(). Unsupported, every such service outlived its client for good ("could not
-			// terminate service: 45", "Abandoning PID"). XNU sends SIGKILL to a clean dirty-tracked process (memorystatus)
-			// and SIGTERM otherwise, and returns the signal; launchd escalates to SIGKILL itself after its timeout.
 			if (pid <= 0 || pid == (int)sys_getpid())
 				return -EPERM;
-			int sig = SIGTERM;
-			uint32_t st = 0;
-			if (x86sim_dirtycontrol(pid, 3 /* PROC_DIRTYCONTROL_GET */, 0, &st, sizeof st) >= 0
-					&& (st & 1 /* TRACKED */) && !(st & 4 /* IS_DIRTY */))
-				sig = SIGKILL;
+			int sig = terminate_signal(pid);
 			long r = sys_kill(pid, sig, 1);
 			if (r < 0)
 				return r;
 			return sig;
 		}
+		case PROC_INFO_CALL_SIGNAL_AUDITTOKEN: // `flavor` is the signal
+			return _proc_signal_audittoken(buffer, bufsize, (int) flavor);
+		case PROC_INFO_CALL_TERMINATE_AUDITTOKEN:
+			return _proc_terminate_audittoken(buffer, bufsize);
 		case 9: // PROC_INFO_CALL_PIDRUSAGE: proc_pid_rusage (x86Sim Align 1)
 			return x86sim_pid_rusage(pid, flavor, buffer);
 		case 3: // proc_pidfdinfo
@@ -331,6 +349,65 @@ long sys_proc_info(uint32_t callnum, int32_t pid, uint32_t flavor,
 			x86sim_unsupported("proc_info", callnum);
 			return -ENOTSUP;
 	}
+}
+
+// 0 when `pid` is a live process whose pid version is `version`, which changes when
+// a pid is reused; -ESRCH otherwise.
+static long _check_pid_version(int pid, uint32_t version)
+{
+	dserver_cs_state_t state;
+
+	// darlingserver takes 0 for the calling process
+	if (pid <= 0 || version == 0 || cs_get_state(pid == (int)sys_getpid() ? 0 : pid, &state) != 0)
+		return -ESRCH;
+
+	return state.audit_pidversion == version ? 0 : -ESRCH;
+}
+
+// Sends `sig` to the process the token names. The pidfd is taken before the version
+// is checked, so a pid that is reused in between is never signalled.
+static long _signal_token_process(const audit_token_t* token, int sig)
+{
+	int pid = (int) token->val[5];
+	long ret;
+
+	if (pid <= 0)
+		return -ESRCH;
+
+	int pidfd = LINUX_SYSCALL(__NR_pidfd_open, pid, 0);
+	if (pidfd < 0 && errno_linux_to_bsd(pidfd) != -ENOSYS)
+		return -ESRCH;
+
+	ret = _check_pid_version(pid, token->val[7]);
+	if (ret == 0)
+		ret = pidfd < 0 ? sys_kill(pid, sig, 1) : sys_pidfd_kill(pidfd, pid, sig);
+
+	if (pidfd >= 0)
+		close_internal(pidfd);
+	return ret;
+}
+
+static long _proc_signal_audittoken(const audit_token_t* token, int32_t size, int sig)
+{
+	if (token == NULL || size != sizeof(*token))
+		return -EINVAL;
+	// unlike kill(), no signal 0
+	if (sig <= 0 || sig >= NSIG)
+		return -EINVAL;
+
+	return _signal_token_process(token, sig);
+}
+
+static long _proc_terminate_audittoken(const audit_token_t* token, int32_t size)
+{
+	if (token == NULL || size != sizeof(*token))
+		return -EINVAL;
+	if ((int) token->val[5] == (int)sys_getpid())
+		return -EPERM;
+
+	int sig = terminate_signal((int) token->val[5]);
+	long ret = _signal_token_process(token, sig);
+	return ret < 0 ? ret : sig;
 }
 
 static bool parse_smaps_firstline(
@@ -465,12 +542,18 @@ long _proc_pidinfo(int32_t pid, uint32_t flavor, uint64_t arg, void* buffer, int
 	}
 }
 
-// x86Sim: proc_info_extended_id (545): proc_info for a pid, optionally checked against
-// a unique id; the id is not checked here.
-long sys_proc_info_extended_id(uint32_t callnum, int32_t pid, uint32_t flavor, uint32_t flags,
-		uint64_t ext_id, uint64_t arg, void* buffer, int32_t buffersize)
+long sys_proc_info_extended_id(uint32_t callnum, int32_t pid, uint32_t flavor,
+		uint32_t flags, uint64_t ext_id, uint64_t arg, void* buffer, int32_t bufsize)
 {
-	return sys_proc_info(callnum, pid, flavor, arg, buffer, buffersize);
+	// proc_pidpath_audittoken() asks for the pid of one pid version only.
+	// PIF_COMPARE_UNIQUEID is not implemented.
+	if (flags & PIF_COMPARE_IDVERSION)
+	{
+		long ret = _check_pid_version(pid, (uint32_t) ext_id);
+		if (ret != 0)
+			return ret;
+	}
+	return sys_proc_info(callnum, pid, flavor, arg, buffer, bufsize);
 }
 
 static long _proc_pidonfo_uniqinfo(int32_t pid, void* buffer, int32_t bufsize)
