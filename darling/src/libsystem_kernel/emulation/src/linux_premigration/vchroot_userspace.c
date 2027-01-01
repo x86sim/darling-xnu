@@ -137,7 +137,11 @@ struct icase_cache_entry {
 	char stored_name[ICASE_NAME_MAX];
 };
 
-static struct icase_cache_entry icase_cache[ICASE_CACHE_SETS][ICASE_CACHE_WAYS];
+/* A place in a set gets its entry when it is first used, the next one of the pool, and keeps it. With the entries in the
+ * sets themselves, 600 KB of them, the 50 a small process has lay on 50 pages, 200 KB in each of a phone's processes. */
+static struct icase_cache_entry icase_cache[ICASE_CACHE_SETS * ICASE_CACHE_WAYS];
+static uint16_t icase_cache_slots[ICASE_CACHE_SETS][ICASE_CACHE_WAYS]; // the entry's number, from 1; 0: none yet
+static uint16_t icase_cache_used = 0;
 static volatile int icase_cache_lock = 0;
 static uint32_t icase_cache_clock = 0;
 
@@ -459,10 +463,8 @@ static bool icase_index_build(const char* parent_dir, const stat_t* dir_st)
 
 void vchroot_icase_postfork_child(void)
 {
-	for (int s = 0; s < ICASE_CACHE_SETS; s++) {
-		for (int w = 0; w < ICASE_CACHE_WAYS; w++)
-			icase_cache[s][w].valid = false;
-	}
+	for (int i = 0; i < icase_cache_used; i++)
+		icase_cache[i].valid = false;
 	icase_cache_clock = 0;
 	icase_index_reset_locked();
 	memset(icase_scan_counts, 0, sizeof(icase_scan_counts));
@@ -490,7 +492,9 @@ static bool icase_cache_lookup(const stat_t* dir_st, const char* comp,
 		return true;
 	}
 	for (int w = 0; w < ICASE_CACHE_WAYS; w++) {
-		struct icase_cache_entry* e = &icase_cache[set][w];
+		if (!icase_cache_slots[set][w])
+			break;
+		struct icase_cache_entry* e = &icase_cache[icase_cache_slots[set][w] - 1];
 		if (!e->valid || e->hash != hash || e->dev != dev || e->ino != ino)
 			continue;
 		if (e->mtime_sec != m_sec || e->mtime_nsec != m_nsec ||
@@ -548,7 +552,9 @@ static void icase_cache_insert(const stat_t* dir_st, const char* comp, size_t co
 	int victim = 0;
 	uint32_t oldest = UINT32_MAX;
 	for (int w = 0; w < ICASE_CACHE_WAYS; w++) {
-		struct icase_cache_entry* e = &icase_cache[set][w];
+		if (!icase_cache_slots[set][w])
+			icase_cache_slots[set][w] = ++icase_cache_used;
+		struct icase_cache_entry* e = &icase_cache[icase_cache_slots[set][w] - 1];
 		if (!e->valid) {
 			victim = w;
 			break;
@@ -564,7 +570,7 @@ static void icase_cache_insert(const stat_t* dir_st, const char* comp, size_t co
 		}
 	}
 
-	struct icase_cache_entry* dst = &icase_cache[set][victim];
+	struct icase_cache_entry* dst = &icase_cache[icase_cache_slots[set][victim] - 1];
 	dst->dev = dev;
 	dst->ino = ino;
 	dst->mtime_sec = m_sec;
