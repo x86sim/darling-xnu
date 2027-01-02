@@ -261,6 +261,9 @@ static uint32_t getattr_objtype(uint32_t mode)
 	return VNON;
 }
 
+// appledouble.h
+int appledouble_entry_hidden(int dirfd, const char* name);
+
 static uint32_t getattr_count_entries(int dirfd)
 {
 	char buf[1024];
@@ -273,7 +276,7 @@ static uint32_t getattr_count_entries(int dirfd)
 		{
 			const char* name = ((struct linux_dirent64*)iter)->d_name;
 			// XNU does not count "." and ".."
-			if (!(name[0] == '.' && (name[1] == 0 || (name[1] == '.' && name[2] == 0))))
+			if (!(name[0] == '.' && (name[1] == 0 || (name[1] == '.' && name[2] == 0))) && !appledouble_entry_hidden(dirfd, name))
 				count++;
 		}
 	}

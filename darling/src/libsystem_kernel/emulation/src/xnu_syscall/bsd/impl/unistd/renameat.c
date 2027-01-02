@@ -69,7 +69,13 @@ long sys_renameat(int oldfd, const char* oldpath, int newfd, const char* newpath
 	struct fsgp_docid dd;
 	fsgetpath_docid_prepare(vc2.dfd, vc2.path, &dd);
 
+	APPLEDOUBLE_LOCKS(locks);
+	int sidecars = appledouble_rename_begin(vc.dfd, vc.path, vc2.dfd, vc2.path, &locks);
+
 	ret = LINUX_SYSCALL(__NR_renameat, vc.dfd, vc.path, vc2.dfd, vc2.path);
+	// a directory that looks empty to the guest can be replaced
+	if (ret == -LINUX_ENOTEMPTY && appledouble_remove_orphans(vc2.dfd, vc2.path))
+		ret = LINUX_SYSCALL(__NR_renameat, vc.dfd, vc.path, vc2.dfd, vc2.path);
 	if (ret == -LINUX_ENOTDIR)
 	{
 		long fork = rsrc_fork_refused(atfd(oldfd), oldpath);
@@ -85,7 +91,7 @@ long sys_renameat(int oldfd, const char* oldpath, int newfd, const char* newpath
 	fsgetpath_rename_done(vc2.dfd, vc2.path, &fr);
 	fsgetpath_docid_done(vc2.dfd, vc2.path, &dd);
 	// the AppleDouble file with the extended attributes of the file is renamed with it
-	appledouble_rename(vc.dfd, vc.path, vc2.dfd, vc2.path);
+	appledouble_rename_end(vc.dfd, vc.path, vc2.dfd, vc2.path, sidecars, 0, &locks);
 
 	return 0;
 }
