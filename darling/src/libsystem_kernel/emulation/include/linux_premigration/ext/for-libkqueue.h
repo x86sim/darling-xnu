@@ -8,6 +8,12 @@
 VISIBLE
 int _dserver_rpc_kqchan_mach_port_open_4libkqueue(uint32_t port_name, void* receive_buffer, uint64_t receive_buffer_size, uint64_t saved_filter_flags, int* out_socket);
 
+// x86Sim: sends a request on a Mach port channel that came as an eventfd (darlingserver/rpc-supplement.h's
+// dserver_kqchan_mach_port_block_t, which shared_state is). The answer comes through the eventfd. As with any call to the server,
+// a request that cannot be sent ends the program.
+VISIBLE
+void _dserver_rpc_kqchan_post_4libkqueue(uint32_t channel, const volatile void* shared_state, const void* request, unsigned long size);
+
 VISIBLE
 int _dserver_rpc_kqchan_proc_open_4libkqueue(int32_t pid, uint32_t flags, int* out_socket);
 
@@ -20,8 +26,8 @@ int _dup_4libkqueue(int fd);
 VISIBLE
 int _internal_fd_4libkqueue(int fd);
 
-// Waits until epoll descriptor epfd is readable, however high its number is. Returns 1, 0 at the timeout, or a negative
-// BSD errno.
+// Waits until descriptor epfd (an epoll or an eventfd) is readable, however high its number is. A NULL timeout is no limit. Returns
+// 1, 0 at the timeout, or a negative BSD errno.
 struct timespec;
 VISIBLE
 int _wait_readable_4libkqueue(int epfd, const struct timespec* timeout);

@@ -158,6 +158,38 @@ void dserver_rpc_spin_init(const char* envp[]) {
 	}
 }
 
+void __dserver_rpc_hooks_kqchan_post(uint32_t channel, uint64_t shared_state, const void* request, size_t size) {
+	dserver_rpc_call_kqchan_post_t call = {
+		.header = {
+			.architecture = dserver_rpc_hooks_get_architecture(),
+			.pid = dserver_rpc_hooks_get_pid(),
+			.tid = dserver_rpc_hooks_get_tid(),
+			.number = dserver_callnum_kqchan_post,
+		},
+		.channel = channel,
+		.shared_state = shared_state,
+	};
+	dserver_rpc_hooks_iovec_t parts[2] = {
+		{ .iov_base = &call, .iov_len = sizeof(call) },
+		{ .iov_base = (void*)request, .iov_len = size },
+	};
+	dserver_rpc_hooks_msghdr_t message = {
+		.msg_name = dserver_rpc_hooks_get_server_address(),
+		.msg_namelen = dserver_rpc_hooks_get_server_address_length(),
+		.msg_iov = parts,
+		.msg_iovlen = 2,
+	};
+	long int status;
+	// (no voucher goes with it: the server runs it on a thread of its own)
+	do {
+		status = dserver_rpc_hooks_send_connected(dserver_rpc_hooks_get_socket(), &message);
+	} while (status == -LINUX_EINTR);
+	if (status < 0) {
+		dserver_rpc_hooks_printf("*** %d:%d: %s: BAD SEND STATUS: %ld ***\n", dserver_rpc_hooks_get_pid(), dserver_rpc_hooks_get_tid(), __func__, status);
+		__simple_abort();
+	}
+}
+
 void __dserver_rpc_hooks_push_reply(int socket, const dserver_rpc_hooks_msghdr_t* reply, size_t size) {
 	dserver_rpc_call_push_reply_t call = {
 		.header = {

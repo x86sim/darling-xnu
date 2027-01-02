@@ -492,3 +492,6 @@ static void dserver_rpc_hooks_atomic_end(dserver_rpc_hooks_atomic_save_t* atomic
 
 extern void __dserver_rpc_hooks_push_reply(int socket, const dserver_rpc_hooks_msghdr_t* reply, size_t size);
 #define dserver_rpc_hooks_push_reply __dserver_rpc_hooks_push_reply
+
+// x86Sim: a request on a kqueue channel (dserver_rpc_call_kqchan_post_t), which no reply follows
+extern void __dserver_rpc_hooks_kqchan_post(uint32_t channel, uint64_t shared_state, const void* request, size_t size);

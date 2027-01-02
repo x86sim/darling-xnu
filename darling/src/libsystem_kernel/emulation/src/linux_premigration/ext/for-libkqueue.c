@@ -28,6 +28,10 @@ int _dserver_rpc_kqchan_mach_port_open_4libkqueue(uint32_t port_name, void* rece
 	return dserver_rpc_kqchan_mach_port_open(port_name, receive_buffer, receive_buffer_size, saved_filter_flags, out_socket);
 };
 
+void _dserver_rpc_kqchan_post_4libkqueue(uint32_t channel, const volatile void* shared_state, const void* request, unsigned long size) {
+	__dserver_rpc_hooks_kqchan_post(channel, (uintptr_t)shared_state, request, size);
+};
+
 int _dserver_rpc_kqchan_proc_open_4libkqueue(int32_t pid, uint32_t flags, int* out_socket) {
 	return dserver_rpc_kqchan_proc_open(pid, flags, out_socket);
 };
@@ -52,8 +56,11 @@ int _wait_readable_4libkqueue(int epfd, const struct timespec* timeout) {
 	// Linux's struct pollfd; 1 is POLLIN
 	struct { int fd; short events, revents; } fds = { epfd, 1, 0 };
 	// Linux writes the time that is left into the timeout
-	struct timespec left = *timeout;
-	long ret = LINUX_SYSCALL(__NR_ppoll, &fds, 1, &left, 0, 0);
+	struct timespec left;
+	if (timeout) {
+		left = *timeout;
+	}
+	long ret = LINUX_SYSCALL(__NR_ppoll, &fds, 1, timeout ? &left : 0, 0, 0);
 	return ret < 0 ? errno_linux_to_bsd(ret) : (int) ret;
 };
 
