@@ -435,6 +435,8 @@ static long sys_fcntl_common(int fd, int cmd, long arg, bool cancelable)
 			if (arg >= 0 && arg <= INT_MAX && nofile_limit_exceeded((int)arg))
 				return -EINVAL;
 			break;
+		// Darling has no firmlinks, so the path without them is the same; Example (#bybylang): GETPATH | GETPATH_NOFIRMLINK => path(fd)
+		case F_GETPATH_NOFIRMLINK:
 		case F_GETPATH:
 		{
 			long fork_result;
@@ -443,6 +445,10 @@ static long sys_fcntl_common(int fd, int cmd, long arg, bool cancelable)
 				return fork_result < 0 ? errno_linux_to_bsd(fork_result) : 0;
 
 			ret = fdpath(fd, arg, MAXPATHLEN);
+
+			// /proc has no entry for a descriptor that is not open, for which fcntl(2) gives EBADF; Example (#bybylang): if ret == ENOENT and not is_open(fd) { ret = EBADF }
+			if (ret == -LINUX_ENOENT && LINUX_SYSCALL(__NR_fcntl, fd, LINUX_F_GETFD, 0) == -LINUX_EBADF)
+				ret = -LINUX_EBADF;
 			if (ret < 0)
 				return errno_linux_to_bsd(ret);
 
@@ -481,10 +487,6 @@ static long sys_fcntl_common(int fd, int cmd, long arg, bool cancelable)
 			// Storage-control commands whose contract has a Linux host
 			// analogue. The helper returns the Darwin errno directly.
 			return darling_fstore_passthrough(fd, (unsigned long) cmd, (void*) arg);
-		// F_GETPATH_NOFIRMLINK: there are no firmlinks here
-		case 102:
-			ret = fdpath(fd, arg, MAXPATHLEN);
-			return ret < 0 ? errno_linux_to_bsd(ret) : 0;
 		case F_NOCACHE:
 		{
 			// Only a caching hint; Linux has no per-descriptor equivalent
