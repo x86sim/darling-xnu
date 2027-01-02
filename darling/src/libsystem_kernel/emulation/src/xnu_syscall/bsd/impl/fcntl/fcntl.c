@@ -487,10 +487,6 @@ static long sys_fcntl_common(int fd, int cmd, long arg, bool cancelable)
 			// Storage-control commands whose contract has a Linux host
 			// analogue. The helper returns the Darwin errno directly.
 			return darling_fstore_passthrough(fd, (unsigned long) cmd, (void*) arg);
-		// F_GETPATH_NOFIRMLINK: there are no firmlinks here
-		case 102:
-			ret = fdpath(fd, arg, MAXPATHLEN);
-			return ret < 0 ? errno_linux_to_bsd(ret) : 0;
 		case F_NOCACHE:
 		{
 			// Only a caching hint; Linux has no per-descriptor equivalent

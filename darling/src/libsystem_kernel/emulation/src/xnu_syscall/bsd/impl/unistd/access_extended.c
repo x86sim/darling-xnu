@@ -9,7 +9,6 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <sys/errno.h>
-#include <sys/unistd.h>
 
 #include <darling/emulation/common/base.h>
 #include <darling/emulation/common/simple.h>
@@ -19,9 +18,15 @@
 #include <darling/emulation/linux_premigration/vchroot_expand.h>
 #include <darling/emulation/xnu_syscall/bsd/helper/stat/linux_statfs.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/unistd/faccessat.h>
-#include <darling/emulation/common/bsdthread/per_thread_wd.h>
 
 extern char* strcpy(char* dst, const char* src);
+
+// what accessx_np() hands over (<sys/unistd.h>'s struct accessx_descriptor): an array of these, then the paths
+struct accessx_entry {
+	unsigned int ad_name_offset;
+	int ad_flags;
+	int ad_pad[2];
+};
 
 #define ACCESSX_MAX_DESCRIPTORS 100
 #define ACCESSX_MAX_TABLESIZE (16 * 1024)
@@ -165,7 +170,7 @@ long sys_faccessat_rights(int fd, const char* filename, int rights, int flag)
 
 long sys_access_extended(void* entries, unsigned long size, int* results, int uid)
 {
-	const struct accessx_descriptor* desc = (const struct accessx_descriptor*) entries;
+	const struct accessx_entry* desc = (const struct accessx_entry*) entries;
 	const char* base = (const char*) entries;
 	unsigned long count, i;
 	const char* path = 0;
@@ -204,7 +209,7 @@ long sys_access_extended(void* entries, unsigned long size, int* results, int ui
 		}
 		else if (!path)
 			return -EINVAL;
-		results[i] = (int) -check_rights(get_perthread_wd(), path, desc[i].ad_flags, 0);
+		results[i] = (int) -check_rights(BSD_AT_FDCWD, path, desc[i].ad_flags, 0);
 	}
 	return 0;
 }
