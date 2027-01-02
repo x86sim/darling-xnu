@@ -99,11 +99,17 @@ static int prefix_path_len = -1;
 static const char EXIT_PATH[] = "/Volumes/SystemRoot";
 
 #ifndef TEST
+#ifdef VARIANT_DYLD
+#define icase_enabled false
+#else
 #define icase_enabled true
+#endif
+
 #else
 static bool icase_enabled = true;
 #endif
 
+#if defined(TEST) || !defined(VARIANT_DYLD)
 #ifndef TEST
 #include <darling/emulation/linux_premigration/ext/sys/linux_time.h>
 #else
@@ -659,6 +665,7 @@ out:
 	LINUX_SYSCALL(__NR_close, dfd);
 	return matched;
 }
+#endif
 
 // Symbolic links followed in one lookup, counted over the whole path (nested or not, the links in the directories
 // leading to it included). macOS follows 32 (MAXSYMLINKS in <sys/param.h>) and fails the 33rd with ELOOP: black-box
@@ -1129,6 +1136,7 @@ static bool vchroot_fast_missing(struct context* ctxt, const char* input_path)
 	out[len + 1 + comp_len] = '\0';
 	if (vch_lstat(out, &st) != -LINUX_ENOENT)
 		return false;
+#if defined(TEST) || !defined(VARIANT_DYLD)
 	if (icase_enabled)
 	{
 		bool found = false;
@@ -1146,6 +1154,7 @@ static bool vchroot_fast_missing(struct context* ctxt, const char* input_path)
 			return false;
 		out[len] = '/';
 	}
+#endif
 
 	int n = len;
 	const char* next;
@@ -1396,6 +1405,7 @@ static int vchroot_run(const char* input_path, struct context* ctxt)
 					{
 						// Look for a name that is the same to a case- and normalization-insensitive file system, as
 						// APFS is (see name_equivalence.c)
+#if defined(TEST) || !defined(VARIANT_DYLD)
 						// Examine the directory above
 						ctxt->current_path[prevlen-1] = '\0';
 						const char* parent_dir = (prevlen > 1) ? ctxt->current_path : "/";
@@ -1452,6 +1462,7 @@ after_icase:
 						// the kernel, which knows nothing of the guest's root.
 						if (!ctxt->unknown_component)
 							status = vch_lstat(ctxt->current_path, &st);
+#endif
 					}
 					if (status == 0 && (st.st_mode & LINUX_S_IFMT) == LINUX_S_IFLNK)
 					{
