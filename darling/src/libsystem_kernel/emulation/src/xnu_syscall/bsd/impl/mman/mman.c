@@ -542,6 +542,11 @@ void* sys_mmap(void* start, unsigned long len, int prot, int flags, int fd, long
 	if (!(linux_flags & (LINUX_MAP_FIXED | LINUX_MAP_FIXED_NOREPLACE)) &&
 			start != NULL && (uintptr_t)start < DARWIN_ARM64_MMAP_MIN)
 		start = (void*)DARWIN_ARM64_MMAP_MIN;
+#elif defined(__x86_64__)
+	/* libplatform's _os_alloc_slow() asks for memory "anywhere" from the first page on. Linux raises such a hint to
+	 * vm.mmap_min_addr and grants it: two page tables in every process for 8 KB far from everything else. */
+	if (!(linux_flags & (LINUX_MAP_FIXED | LINUX_MAP_FIXED_NOREPLACE)) && (uintptr_t)start < 0x10000)
+		start = NULL;
 #endif
 
 #ifdef __NR_mmap2
