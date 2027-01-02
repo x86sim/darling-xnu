@@ -1,3 +1,4 @@
+#include <darling/emulation/xnu_syscall/bsd/helper/xattr/appledouble.h>
 #include <darling/emulation/xnu_syscall/bsd/impl/xattr/getattrlistbulk.h>
 
 #include <stddef.h>
@@ -51,7 +52,7 @@ long sys_getattrlistbulk(int dirfd, struct xnu_attrlist* alist, void* attributeB
 			struct linux_dirent64* d = (struct linux_dirent64*) iter;
 			const char* name = d->d_name;
 
-			if (name[0] == '.' && (name[1] == 0 || (name[1] == '.' && name[2] == 0)))
+			if ((name[0] == '.' && (name[1] == 0 || (name[1] == '.' && name[2] == 0))) || appledouble_entry_hidden(dirfd, name))
 			{
 				resume = d->d_off;
 				continue;
